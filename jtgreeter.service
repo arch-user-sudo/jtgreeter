@@ -14,21 +14,17 @@ Environment=XDG_RUNTIME_DIR=/run/user/0
 ExecStartPre=+/bin/sh -c 'mkdir -p /run/user/0 && chown root:root /run/user/0 && chmod 0700 /run/user/0'
 ExecStartPre=-/bin/sh -c 'systemctl stop getty@tty1.service autovt@tty1.service 2>/dev/null || true; sleep 0.2'
 ExecStart=@BINDIR@/jtgreeter
-Restart=on-failure
+Restart=always
 RestartSec=2
 
-# Run on tty1 as a login greeter/compositor
+# Run on tty1 as a login greeter/compositor. jtgreeter manages PAM/logind
+# sessions itself, so do not set PAMName/Utmp* here (that would create a
+# competing systemd PAM session and break user-session logind handoff).
 TTYPath=/dev/tty1
 TTYReset=yes
-TTYVHangup=yes
-TTYVTDisallocate=yes
 StandardInput=tty
 StandardOutput=journal
 StandardError=journal
-
-PAMName=jtgreeter
-UtmpIdentifier=tty1
-UtmpMode=user
 
 [Install]
 WantedBy=graphical.target

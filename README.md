@@ -53,10 +53,14 @@ backup.
 
 ### systemd
 
-Startup of the login manager is **not done automatically for systemd**. The
-installer only places `jtgreeter.service`; it does not enable it and does not
-disable any display manager you are currently using.
+The installer places `jtgreeter.service` but does not enable it and does not
+disable any display manager you are currently using. To switch over manually:
 
-**Do not enable the systemd service.** systemd support is still experimental
-and may cause issues on your system. Leave your current display manager in
-place.
+```sh
+sudo systemctl disable --now <your-current-display-manager>
+sudo systemctl enable --now jtgreeter.service
+```
+
+`jtgreeter` manages PAM/logind sessions itself, so the service must not set
+`PAMName`/utmp (the shipped unit already avoids this). Reboot is not required,
+but make sure your old display manager is disabled before enabling `jtgreeter`.

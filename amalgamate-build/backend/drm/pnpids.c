@@ -1132,7 +1132,7 @@ const char *get_pnp_manufacturer(const char code[static 3]) {
 	case PNP_ID('I', 'T', 'X'): return "integrated Technology Express Inc";
 	case PNP_ID('I', 'U', 'C'): return "ICSL";
 	case PNP_ID('I', 'V', 'I'): return "Intervoice Inc";
-	case PNP_ID('I', 'V', 'M'): return "Iiyama North America";
+	case PNP_ID('I', 'V', 'M'): return "iiyama Corporation";
 	case PNP_ID('I', 'V', 'O'): return "InfoVision Optoelectronics (Kunshan) Co.,Ltd China";
 	case PNP_ID('I', 'V', 'R'): return "Inlife-Handnet Co., Ltd.";
 	case PNP_ID('I', 'V', 'S'): return "Intevac Photonics Inc.";
