@@ -31,6 +31,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <glib.h>
 #include <grp.h>
 #include <limits.h>
 #include <paths.h>
@@ -92,6 +93,156 @@ struct server {
 	struct wl_event_source *rainbow_timer;
 };
 
+#define SESSION_STATE_DIR "/var/lib/jtgreeter"
+#define SESSION_STATE_FILE SESSION_STATE_DIR "/session"
+
+static int session_name_cmp(const void *a, const void *b) {
+	const struct ui_session *sa = a;
+	const struct ui_session *sb = b;
+	return strcmp(sa->name, sb->name);
+}
+
+/* Strip .desktop field codes (%f, %u, %i, ...) from an Exec line. */
+static void strip_desktop_field_codes(char *s) {
+	char *r = s, *w = s;
+	while (*r) {
+		if (*r == '%') {
+			r++;
+			if (*r == '%') {
+				*w++ = '%';
+				r++;
+			} else if (*r) {
+				r++;
+			} else {
+				break;
+			}
+		} else {
+			*w++ = *r++;
+		}
+	}
+	*w = '\0';
+}
+
+static bool parse_session_desktop(const char *path, const char *basename,
+		struct ui_session *out) {
+	FILE *f = fopen(path, "r");
+	if (!f) return false;
+	char line[512];
+	bool hidden = false;
+	char name[sizeof(out->name)] = {0};
+	char desktopnames[sizeof(out->desktop)] = {0};
+	char exec[sizeof(out->exec)] = {0};
+	while (fgets(line, sizeof(line), f)) {
+		char *nl = strpbrk(line, "\r\n");
+		if (nl) *nl = '\0';
+		if (line[0] == '#' || line[0] == '[') continue;
+		if (!strncmp(line, "Name=", 5) && !name[0])
+			snprintf(name, sizeof(name), "%s", line + 5);
+		else if (!strncmp(line, "DesktopNames=", 13) && !desktopnames[0])
+			snprintf(desktopnames, sizeof(desktopnames), "%s", line + 13);
+		else if (!strncmp(line, "Exec=", 5) && !exec[0])
+			snprintf(exec, sizeof(exec), "%s", line + 5);
+		else if (!strncmp(line, "Hidden=", 7) && !strcmp(line + 7, "true"))
+			hidden = true;
+		else if (!strncmp(line, "NoDisplay=", 10) && !strcmp(line + 10, "true"))
+			hidden = true;
+	}
+	fclose(f);
+	if (hidden || !name[0] || !exec[0]) return false;
+	strip_desktop_field_codes(exec);
+	if (!exec[0]) return false;
+	snprintf(out->key, sizeof(out->key), "%s", basename);
+	if (desktopnames[0]) {
+		char *sep = strchr(desktopnames, ';');
+		if (sep) *sep = '\0';
+		snprintf(out->desktop, sizeof(out->desktop), "%s", desktopnames);
+	} else {
+		snprintf(out->desktop, sizeof(out->desktop), "%s", basename);
+	}
+	snprintf(out->name, sizeof(out->name), "%s", name);
+	snprintf(out->exec, sizeof(out->exec), "%s", exec);
+	return true;
+}
+
+static void discover_sessions(struct ui_state *ui) {
+	ui->session_count = 0;
+	const char *dirs[] = {
+		"/usr/local/share/wayland-sessions",
+		"/usr/share/wayland-sessions",
+		NULL
+	};
+	for (int d = 0; dirs[d] && ui->session_count < UI_MAX_SESSIONS; d++) {
+		DIR *dir = opendir(dirs[d]);
+		if (!dir) continue;
+		struct dirent *ent;
+		while ((ent = readdir(dir)) != NULL && ui->session_count < UI_MAX_SESSIONS) {
+			if (ent->d_name[0] == '.') continue;
+			size_t len = strlen(ent->d_name);
+			if (len <= 8 || strcmp(ent->d_name + len - 8, ".desktop") != 0)
+				continue;
+			char path[PATH_MAX];
+			int pn = snprintf(path, sizeof(path), "%s/%s", dirs[d], ent->d_name);
+			if (pn < 0 || (size_t)pn >= sizeof(path)) continue;
+			char key[sizeof(ui->sessions[0].key)];
+			snprintf(key, sizeof(key), "%.*s", (int)(len - 8), ent->d_name);
+			struct ui_session tmp;
+			memset(&tmp, 0, sizeof(tmp));
+			if (!parse_session_desktop(path, key, &tmp))
+				continue;
+			bool dup = false;
+			for (int i = 0; i < ui->session_count; i++) {
+				if (!strcmp(ui->sessions[i].name, tmp.name) ||
+				    !strcmp(ui->sessions[i].key, tmp.key)) {
+					dup = true;
+					break;
+				}
+			}
+			if (dup) continue;
+			ui->sessions[ui->session_count++] = tmp;
+		}
+		closedir(dir);
+	}
+	if (ui->session_count == 0) {
+		snprintf(ui->sessions[0].key, sizeof(ui->sessions[0].key), "jtlabwc");
+		snprintf(ui->sessions[0].desktop, sizeof(ui->sessions[0].desktop), "jtlabwc");
+		snprintf(ui->sessions[0].name, sizeof(ui->sessions[0].name), "jtlabwc");
+		snprintf(ui->sessions[0].exec, sizeof(ui->sessions[0].exec), "jtlabwc");
+		ui->session_count = 1;
+	}
+	qsort(ui->sessions, (size_t)ui->session_count, sizeof(ui->sessions[0]), session_name_cmp);
+	ui->session_index = 0;
+}
+
+static void session_state_load(struct ui_state *ui) {
+	char saved[sizeof(ui->sessions[0].key)] = {0};
+	int fd = open(SESSION_STATE_FILE, O_RDONLY | O_CLOEXEC);
+	if (fd < 0) return;
+	ssize_t n = read(fd, saved, sizeof(saved) - 1);
+	close(fd);
+	if (n <= 0) return;
+	saved[n] = '\0';
+	char *nl = strpbrk(saved, "\r\n");
+	if (nl) *nl = '\0';
+	if (!saved[0]) return;
+	for (int i = 0; i < ui->session_count; i++) {
+		if (!strcmp(ui->sessions[i].key, saved)) {
+			ui->session_index = i;
+			return;
+		}
+	}
+}
+
+static void session_state_save(struct ui_state *ui) {
+	if (ui->session_count <= 0) return;
+	if (mkdir(SESSION_STATE_DIR, 0755) < 0 && errno != EEXIST) return;
+	int fd = open(SESSION_STATE_FILE, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+	if (fd < 0) return;
+	const char *key = ui->sessions[ui->session_index].key;
+	(void)write(fd, key, strlen(key));
+	(void)write(fd, "\n", 1);
+	close(fd);
+}
+
 static void launch_session(struct server *srv) {
 	srv->launch_jtlabwc = true;
 	srv->running = false;
@@ -120,7 +271,9 @@ static void greeter_try_login(struct server *srv) {
 	if (ok) {
 		srv->pamh = pamh;
 		srv->ui.success = true;
-		snprintf(srv->ui.message, sizeof(srv->ui.message), "Starting jtlabwc...");
+		const char *session_name = srv->ui.session_count > 0
+			? srv->ui.sessions[srv->ui.session_index].name : "jtlabwc";
+		snprintf(srv->ui.message, sizeof(srv->ui.message), "Starting %s...", session_name);
 		srv->ui.msg_color = C_GREEN; srv->ui.msg_set = true;
 		launch_session(srv);
 	} else {
@@ -130,8 +283,40 @@ static void greeter_try_login(struct server *srv) {
 	}
 }
 
-static void greeter_handle_key(struct server *srv, xkb_keysym_t sym) {
+static void greeter_handle_key(struct server *srv, xkb_keysym_t sym, uint32_t mods) {
 	if (srv->ui.success) return;
+
+	/* Ctrl+Tab cycles sessions and opens the session menu. */
+	if ((mods & WLR_MODIFIER_CTRL) &&
+	    (sym == XKB_KEY_Tab || sym == XKB_KEY_ISO_Left_Tab)) {
+		if (srv->ui.session_count > 0) {
+			int dir = (mods & WLR_MODIFIER_SHIFT) ? -1 : 1;
+			srv->ui.session_index = (srv->ui.session_index + dir +
+				srv->ui.session_count) % srv->ui.session_count;
+			srv->ui.session_menu = true;
+			session_state_save(&srv->ui);
+		}
+		return;
+	}
+
+	if (srv->ui.session_menu) {
+		if (sym == XKB_KEY_Escape) {
+			srv->ui.session_menu = false;
+		} else if (sym == XKB_KEY_Return || sym == XKB_KEY_KP_Enter) {
+			srv->ui.session_menu = false;
+			session_state_save(&srv->ui);
+		} else if (sym == XKB_KEY_Up || sym == XKB_KEY_Down ||
+			   sym == XKB_KEY_Tab || sym == XKB_KEY_ISO_Left_Tab) {
+			if (srv->ui.session_count > 0) {
+				int dir = (sym == XKB_KEY_Up || sym == XKB_KEY_ISO_Left_Tab) ? -1 : 1;
+				srv->ui.session_index = (srv->ui.session_index + dir +
+					srv->ui.session_count) % srv->ui.session_count;
+				session_state_save(&srv->ui);
+			}
+		}
+		return;
+	}
+
 	if (sym == XKB_KEY_Escape) {
 		if (srv->ui.focus == FIELD_PASS) memset(srv->ui.password, 0, sizeof(srv->ui.password));
 		else memset(srv->ui.username, 0, sizeof(srv->ui.username));
@@ -199,7 +384,7 @@ static void keyboard_handle_key(struct wl_listener *listener, void *data) {
 		for (int i = 0; i < nsyms; i++) {
 			if (vt_switch_keysym(srv, syms[i], mods))
 				return;
-			greeter_handle_key(srv, syms[i]);
+			greeter_handle_key(srv, syms[i], mods);
 		}
 	}
 }
@@ -442,7 +627,9 @@ static void apply_pam_envlist(char **envlist) {
 	}
 }
 
-static void exec_jtlabwc_as_user(const char *username, char **pam_envlist) {
+static void exec_session_as_user(const char *username, char **pam_envlist,
+		const char *session_key, const char *session_desktop,
+		const char *session_exec) {
 	struct passwd *pw = getpwnam(username);
 	if (!pw) {
 		fprintf(stderr, "jtgreeter: unknown user '%s'\n", username);
@@ -469,6 +656,10 @@ static void exec_jtlabwc_as_user(const char *username, char **pam_envlist) {
 		home = "/";
 	}
 
+	const char *desktop = (session_key && session_key[0]) ? session_key : "jtlabwc";
+	const char *current_desktop = (session_desktop && session_desktop[0])
+		? session_desktop : desktop;
+
 	/* Base environment similar to what a display manager provides. */
 	setenv("HOME", home, 1);
 	setenv("USER", pw->pw_name, 1);
@@ -484,9 +675,9 @@ static void exec_jtlabwc_as_user(const char *username, char **pam_envlist) {
 	}
 	setenv("XDG_SESSION_TYPE", "wayland", 1);
 	setenv("XDG_SESSION_CLASS", "user", 1);
-	setenv("XDG_SESSION_DESKTOP", "jtlabwc", 1);
-	setenv("XDG_CURRENT_DESKTOP", "jtlabwc", 1);
-	setenv("DESKTOP_SESSION", "jtlabwc", 1);
+	setenv("XDG_SESSION_DESKTOP", desktop, 1);
+	setenv("XDG_CURRENT_DESKTOP", current_desktop, 1);
+	setenv("DESKTOP_SESSION", desktop, 1);
 	if (!getenv("XDG_SEAT")) setenv("XDG_SEAT", "seat0", 1);
 	if (!getenv("XDG_VTNR")) {
 		const char *t = ttyname(STDIN_FILENO);
@@ -495,7 +686,7 @@ static void exec_jtlabwc_as_user(const char *username, char **pam_envlist) {
 			setenv("XDG_VTNR", t + 8, 1);
 	}
 
-	/* Remove greeter-internal Wayland socket; jtlabwc will start its own session/compositor. */
+	/* Remove greeter-internal Wayland socket; the selected session starts its own compositor. */
 	unsetenv("WAYLAND_DISPLAY");
 	unsetenv("DISPLAY");
 
@@ -527,7 +718,8 @@ static void exec_jtlabwc_as_user(const char *username, char **pam_envlist) {
 		(void)dup2(lfd, STDOUT_FILENO);
 		(void)dup2(lfd, STDERR_FILENO);
 		if (lfd > STDERR_FILENO) close(lfd);
-		fprintf(stderr, "\n--- jtgreeter launching dbus-run-session jtlabwc for user %s (log: %s) ---\n", pw->pw_name, logpath);
+		fprintf(stderr, "\n--- jtgreeter launching %s for user %s (log: %s) ---\n",
+			desktop, pw->pw_name, logpath);
 		fprintf(stderr, "HOME=%s XDG_RUNTIME_DIR=%s XDG_SESSION_TYPE=%s WAYLAND_DISPLAY=%s DISPLAY=%s PATH=%s\n",
 			getenv("HOME") ? getenv("HOME") : "",
 			getenv("XDG_RUNTIME_DIR") ? getenv("XDG_RUNTIME_DIR") : "",
@@ -537,10 +729,50 @@ static void exec_jtlabwc_as_user(const char *username, char **pam_envlist) {
 			getenv("PATH") ? getenv("PATH") : "");
 	}
 
+	/* Launch the chosen session inside its own D-Bus session. */
+	const char *exec_line = (session_exec && session_exec[0]) ? session_exec : "jtlabwc";
+	char *exec_copy = strdup(exec_line);
+	if (exec_copy) {
+		gchar **argv = NULL;
+		GError *gerr = NULL;
+		if (g_shell_parse_argv(exec_copy, NULL, &argv, &gerr)) {
+			int n = 0;
+			while (argv && argv[n]) n++;
+			bool has_dbus_run = false;
+			for (int i = 0; i < n; i++) {
+				const char *base = strrchr(argv[i], '/');
+				base = base ? base + 1 : argv[i];
+				if (!strcmp(base, "dbus-run-session")) {
+					has_dbus_run = true;
+					break;
+				}
+			}
+			if (has_dbus_run) {
+				/* Some session files already wrap themselves. */
+				execvp(argv[0], argv);
+			} else {
+				char **args = calloc((size_t)n + 3, sizeof(char *));
+				if (args) {
+					int k = 0;
+					args[k++] = "dbus-run-session";
+					args[k++] = "--";
+					for (int i = 0; i < n; i++) args[k++] = argv[i];
+					args[k] = NULL;
+					execvp("dbus-run-session", args);
+					free(args);
+				}
+			}
+			if (argv) g_strfreev(argv);
+		}
+		if (gerr) g_error_free(gerr);
+		free(exec_copy);
+	}
+
+	/* Fallback for a broken Exec line. */
 	execlp("dbus-run-session", "dbus-run-session", "--", "jtlabwc", (char *)NULL);
 	execlp("dbus-run-session", "dbus-run-session", "--", "/usr/local/bin/jtlabwc", (char *)NULL);
 	execlp("dbus-run-session", "dbus-run-session", "--", "/usr/bin/jtlabwc", (char *)NULL);
-	perror("jtgreeter: failed to exec dbus-run-session jtlabwc");
+	perror("jtgreeter: failed to exec dbus-run-session");
 	_exit(127);
 }
 
@@ -729,6 +961,8 @@ static int run_greeter_once(void) {
 
 	srv->xkb_ctx = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
 	ui_init(&srv->ui, "");
+	discover_sessions(&srv->ui);
+	session_state_load(&srv->ui);
 	srv->running = true;
 	srv->launch_jtlabwc = false;
 	srv->pamh = NULL;
@@ -787,6 +1021,18 @@ static int run_greeter_once(void) {
 	bool do_launch = srv->launch_jtlabwc;
 	pam_handle_t *pamh = srv->pamh;
 
+	char session_key[sizeof(srv->ui.sessions[0].key)];
+	char session_desktop[sizeof(srv->ui.sessions[0].desktop)];
+	char session_exec[sizeof(srv->ui.sessions[0].exec)];
+	snprintf(session_key, sizeof(session_key), "%s",
+		srv->ui.session_count > 0 ? srv->ui.sessions[srv->ui.session_index].key : "jtlabwc");
+	snprintf(session_desktop, sizeof(session_desktop), "%s",
+		srv->ui.session_count > 0 ? srv->ui.sessions[srv->ui.session_index].desktop : "jtlabwc");
+	snprintf(session_exec, sizeof(session_exec), "%s",
+		srv->ui.session_count > 0 ? srv->ui.sessions[srv->ui.session_index].exec : "jtlabwc");
+	if (do_launch)
+		session_state_save(&srv->ui);
+
 	/* Tear down greeter compositor to release DRM/VT/seat before launching user session. */
 	wl_display_destroy_clients(srv->wl_display);
 	unsetenv("WAYLAND_DISPLAY");
@@ -838,7 +1084,7 @@ static int run_greeter_once(void) {
 			ui_pam_login_end(pamh);
 			return 1;
 		} else if (pid == 0) {
-			/* Session child: set up session/tty, drop privileges, exec jtlabwc. */
+			/* Session child: set up session/tty, drop privileges, exec the selected session. */
 			signal(SIGTERM, SIG_DFL);
 			signal(SIGINT, SIG_DFL);
 			signal(SIGHUP, SIG_DFL);
@@ -857,7 +1103,7 @@ static int run_greeter_once(void) {
 			setenv("XDG_SEAT", "seat0", 0);
 			setenv("XDG_VTNR", "1", 0);
 
-			exec_jtlabwc_as_user(user_to_launch, pam_env);
+			exec_session_as_user(user_to_launch, pam_env, session_key, session_desktop, session_exec);
 			_exit(127);
 		} else {
 			int status = 0;

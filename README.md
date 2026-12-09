@@ -18,6 +18,15 @@ rainbow=off
 are read at startup and polled while running. For a single launch,
 `jtgreeter rainbow` (or `--rainbow`) also enables the cycle.
 
+## Session selection
+
+The greeter discovers Wayland sessions from
+`/usr/local/share/wayland-sessions` and `/usr/share/wayland-sessions`.
+Press **Ctrl+Tab** to open the session menu and cycle through the available
+sessions; use **Up/Down** or **Ctrl+Tab** to change the selection, **Enter** to
+confirm, and **Esc** to close the menu. The chosen session is shown below the
+sign-in button and is remembered in `/var/lib/jtgreeter/session`.
+
 ## Install
 
 ```sh

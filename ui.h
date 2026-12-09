@@ -13,11 +13,14 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/types.h>
 #include <time.h>
 #include <unistd.h>
 
-#define FONT_FAMILY "Liberation"
+#define FONT_FAMILY_DEFAULT "Liberation"
+/* Shared interface font from /etc/jt/fonts.conf, loaded by ui_init(). */
+extern char jt_font_family[128];
 #ifndef PI
 #define PI 3.14159265358979323846
 #endif
@@ -61,6 +64,14 @@ int rainbow_poll_config(void);
 enum { ALIGN_LEFT, ALIGN_CENTER, ALIGN_RIGHT };
 enum { FIELD_USER = 0, FIELD_PASS = 1 };
 
+#define UI_MAX_SESSIONS 16
+struct ui_session {
+	char key[64];
+	char desktop[64];
+	char name[96];
+	char exec[384];
+};
+
 struct ui_state {
 	char username[128];
 	char password[128];
@@ -71,6 +82,10 @@ struct ui_state {
 	bool success;
 	int focus;
 	double t0;
+	struct ui_session sessions[UI_MAX_SESSIONS];
+	int session_count;
+	int session_index;
+	bool session_menu;
 };
 
 static inline double ui_mono_sec(void) {
@@ -108,7 +123,7 @@ static inline void ui_text(cairo_t *cr, const char *text, double size, int weigh
 	PangoLayout *l = pango_cairo_create_layout(cr);
 	ui_font_antialias_off(l);
 	PangoFontDescription *fd = pango_font_description_new();
-	pango_font_description_set_family(fd, FONT_FAMILY);
+	pango_font_description_set_family(fd, jt_font_family);
 	pango_font_description_set_absolute_size(fd, size * PANGO_SCALE);
 	pango_font_description_set_weight(fd, (PangoWeight)weight);
 	pango_layout_set_font_description(l, fd);
@@ -231,6 +246,41 @@ static inline bool accent_tick(double t) {
 }
 #define ACCENT_CONF_PATH "/etc/jt/accent.conf"
 #define RAINBOW_CONF_PATH "/etc/jt/rainbow.conf"
+#define FONTS_CONF_PATH "/etc/jt/fonts.conf"
+
+/* Read the shared interface font. Accepts "font=", "font_family=" or a bare
+ * family name; the install default is already in jt_font_family. */
+static inline void fonts_load_default(void) {
+	FILE *f = fopen(FONTS_CONF_PATH, "r");
+	if (!f) return;
+	char line[256];
+	while (fgets(line, sizeof(line), f)) {
+		char *s = line;
+		while (*s == ' ' || *s == '\t') s++;
+		char *e = s + strlen(s);
+		while (e > s && (e[-1] == ' ' || e[-1] == '\t' ||
+		                 e[-1] == '\n' || e[-1] == '\r')) *--e = '\0';
+		if (!*s || *s == '#') continue;
+		char *eq = strchr(s, '=');
+		char *key = "";
+		char *value = s;
+		if (eq) {
+			*eq = '\0';
+			key = s;
+			value = eq + 1;
+			char *ke = key + strlen(key);
+			while (ke > key && (ke[-1] == ' ' || ke[-1] == '\t')) *--ke = '\0';
+			while (*value == ' ' || *value == '\t') value++;
+		}
+		if (!*value) continue;
+		if (!*key || !strcasecmp(key, "font") ||
+		    !strcasecmp(key, "font_family")) {
+			snprintf(jt_font_family, sizeof(jt_font_family), "%s", value);
+			break;
+		}
+	}
+	fclose(f);
+}
 
 static inline void accent_load_default(void) {
 	FILE *f = fopen(ACCENT_CONF_PATH, "r");
@@ -283,6 +333,7 @@ static inline void accent_cli(int *argc, char **argv, int lock_mode) {
 
 static inline void ui_init(struct ui_state *ui, const char *preset_user) {
 	memset(ui, 0, sizeof(*ui));
+	fonts_load_default();
 	ui->focus = (preset_user && preset_user[0]) ? FIELD_PASS : FIELD_USER;
 	if (preset_user) snprintf(ui->username, sizeof(ui->username), "%s", preset_user);
 	ui->t0 = ui_mono_sec();
@@ -343,49 +394,81 @@ static inline void ui_draw(cairo_t *cr, struct ui_state *ui, int w, int h) {
 	ui_rounded_rect(cr, card_x + 0.5, card_y + 0.5, card_w - 1.0, card_h - 1.0, 13.5);
 	cairo_stroke(cr);
 
+	const char *session_name = (ui->session_count > 0)
+		? ui->sessions[ui->session_index].name : "jtlabwc";
+	char subtitle[160];
+	snprintf(subtitle, sizeof(subtitle), "Sign in to start %s", session_name);
 	ui_text(cr, "Hi", 22.0, 700, C_FG, 0.96, cx, card_y + 34.0, ALIGN_CENTER);
-	ui_text(cr, "Sign in to start jtlabwc", 11.5, 400, C_DIM, 0.9, cx, card_y + 64.0, ALIGN_CENTER);
+	ui_text(cr, subtitle, 11.5, 400, C_DIM, 0.9, cx, card_y + 64.0, ALIGN_CENTER);
 
 	double fx = card_x + 36.0, fw = card_w - 72.0, fh = 44.0;
-	double uy = card_y + 104.0, py = card_y + 164.0;
-	for (int i = 0; i < 2; i++) {
-		double y = i == 0 ? uy : py;
-		bool focused = ui->focus == i;
-		ui_rgba(cr, 0x0A0A0C, 0.95);
-		ui_rounded_rect(cr, fx, y, fw, fh, 8.0);
-		cairo_fill(cr);
-		ui_rgba(cr, focused ? C_ACCENT : C_BORDER, focused ? 0.85 : 0.45);
-		cairo_set_line_width(cr, focused ? 1.4 : 1.0);
-		ui_rounded_rect(cr, fx + 0.5, y + 0.5, fw - 1.0, fh - 1.0, 7.5);
-		cairo_stroke(cr);
-		const char *label = i == 0 ? "Username" : "Password";
-		const char *val = i == 0 ? ui->username : ui->password;
-		char display[160] = {0};
-		if (i == 1) {
-			size_t n = strlen(val); if (n > 40) n = 40;
-			for (size_t k = 0; k < n; k++) display[k] = '*';
-			display[n] = '\0';
-		} else {
-			snprintf(display, sizeof(display), "%s", val);
+	if (ui->session_menu && ui->session_count > 0) {
+		ui_text(cr, "Select session", 12.0, 600, C_FG, 0.95, cx, card_y + 104.0, ALIGN_CENTER);
+		int visible = 6;
+		int first = ui->session_index >= visible ? ui->session_index - visible + 1 : 0;
+		int last = first + visible;
+		if (last > ui->session_count) last = ui->session_count;
+		for (int i = first; i < last; i++) {
+			double ry = card_y + 132.0 + (double)(i - first) * 24.0;
+			bool sel = (i == ui->session_index);
+			if (sel) {
+				ui_rgba(cr, C_ACCENT, 0.20);
+				ui_rounded_rect(cr, fx, ry - 4.0, fw, 22.0, 6.0);
+				cairo_fill(cr);
+			}
+			ui_text(cr, ui->sessions[i].name, 12.0, sel ? 600 : 400,
+				sel ? C_ACCENT_HI : C_FG, sel ? 1.0 : 0.85,
+				fx + 12.0, ry - 1.0, ALIGN_LEFT);
 		}
-		if (display[0]) ui_text(cr, display, 13.0, 400, C_FG, 0.95, fx + 14.0, y + 13.0, ALIGN_LEFT);
-		else ui_text(cr, label, 12.0, 400, C_FAINT, 0.8, fx + 14.0, y + 14.0, ALIGN_LEFT);
-		if (focused) {
-			double caret_x = fx + 14.0 + (double)strlen(display) * (i==1?8.0:7.5);
-			double blink = 0.35 + 0.65 * (0.5 + 0.5 * sin(t * 5.0));
-			ui_rgba(cr, C_ACCENT, blink);
-			cairo_rectangle(cr, caret_x, y + 11.0, 1.5, 22.0);
+		ui_text(cr, "Ctrl+Tab / Up/Down: choose   Enter: confirm   Esc: close",
+			9.0, 400, C_FAINT, 0.7, cx, card_y + 286.0, ALIGN_CENTER);
+	} else {
+		double uy = card_y + 104.0, py = card_y + 164.0;
+		for (int i = 0; i < 2; i++) {
+			double y = i == 0 ? uy : py;
+			bool focused = ui->focus == i;
+			ui_rgba(cr, 0x0A0A0C, 0.95);
+			ui_rounded_rect(cr, fx, y, fw, fh, 8.0);
 			cairo_fill(cr);
+			ui_rgba(cr, focused ? C_ACCENT : C_BORDER, focused ? 0.85 : 0.45);
+			cairo_set_line_width(cr, focused ? 1.4 : 1.0);
+			ui_rounded_rect(cr, fx + 0.5, y + 0.5, fw - 1.0, fh - 1.0, 7.5);
+			cairo_stroke(cr);
+			const char *label = i == 0 ? "Username" : "Password";
+			const char *val = i == 0 ? ui->username : ui->password;
+			char display[160] = {0};
+			if (i == 1) {
+				size_t n = strlen(val); if (n > 40) n = 40;
+				for (size_t k = 0; k < n; k++) display[k] = '*';
+				display[n] = '\0';
+			} else {
+				snprintf(display, sizeof(display), "%s", val);
+			}
+			if (display[0]) ui_text(cr, display, 13.0, 400, C_FG, 0.95, fx + 14.0, y + 13.0, ALIGN_LEFT);
+			else ui_text(cr, label, 12.0, 400, C_FAINT, 0.8, fx + 14.0, y + 14.0, ALIGN_LEFT);
+			if (focused) {
+				double caret_x = fx + 14.0 + (double)strlen(display) * (i==1?8.0:7.5);
+				double blink = 0.35 + 0.65 * (0.5 + 0.5 * sin(t * 5.0));
+				ui_rgba(cr, C_ACCENT, blink);
+				cairo_rectangle(cr, caret_x, y + 11.0, 1.5, 22.0);
+				cairo_fill(cr);
+			}
 		}
-	}
 
-	double bw = 160.0, bh = 42.0, bx = cx - bw / 2.0, by = card_y + 230.0;
-	ui_rgba(cr, ui->authenticating ? C_ACCENT_LO : C_ACCENT, 1.0);
-	ui_rounded_rect(cr, bx, by, bw, bh, 21.0);
-	cairo_fill(cr);
-	ui_text(cr, ui->authenticating ? "Signing in..." : "Sign in", 13.5, 600, C_ON_ACCENT, 1.0, cx, by + 12.0, ALIGN_CENTER);
-	if (ui->msg_set) ui_text(cr, ui->message, 11.0, 500, ui->msg_color, 0.95, cx, card_y + 286.0, ALIGN_CENTER);
-	ui_text(cr, "Enter: sign in   Tab: next field   Esc: clear", 9.5, 400, C_FAINT, 0.7, cx, h - 28.0, ALIGN_CENTER);
+		double bw = 160.0, bh = 42.0, bx = cx - bw / 2.0, by = card_y + 230.0;
+		ui_rgba(cr, ui->authenticating ? C_ACCENT_LO : C_ACCENT, 1.0);
+		ui_rounded_rect(cr, bx, by, bw, bh, 21.0);
+		cairo_fill(cr);
+		ui_text(cr, ui->authenticating ? "Signing in..." : "Sign in", 13.5, 600, C_ON_ACCENT, 1.0, cx, by + 12.0, ALIGN_CENTER);
+		if (ui->msg_set) ui_text(cr, ui->message, 11.0, 500, ui->msg_color, 0.95, cx, card_y + 286.0, ALIGN_CENTER);
+		if (ui->session_count > 0) {
+			char session_line[192];
+			snprintf(session_line, sizeof(session_line), "Session: %s   (Ctrl+Tab to change)", session_name);
+			ui_text(cr, session_line, 9.5, 500, C_ACCENT_HI, 0.85, cx, h - 46.0, ALIGN_CENTER);
+		}
+		ui_text(cr, "Enter: sign in   Tab: next field   Esc: clear", 9.5, 400, C_FAINT, 0.7,
+			cx, h - (ui->session_count > 0 ? 26.0 : 28.0), ALIGN_CENTER);
+	}
 }
 
 struct pam_conv_ctx { const char *password; };

@@ -3,6 +3,8 @@
 #include <strings.h>
 #include <sys/stat.h>
 
+char jt_font_family[128] = FONT_FAMILY_DEFAULT;
+
 unsigned accent_rgb = 0xE8A03C;
 unsigned accent_hi_rgb = 0xF2B25C;
 unsigned accent_lo_rgb = 0xCE8A2F;
