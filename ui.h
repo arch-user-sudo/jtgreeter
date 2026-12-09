@@ -18,7 +18,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#define FONT_FAMILY_DEFAULT "Liberation"
+#define FONT_FAMILY_DEFAULT "Monospace"
 /* Shared interface font from /etc/jt/fonts.conf, loaded by ui_init(). */
 extern char jt_font_family[128];
 #ifndef PI
