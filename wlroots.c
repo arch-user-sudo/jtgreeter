@@ -6,7 +6,7 @@
  * Regenerate by running `python3 amalgamate.py` (meson does this at configure time).
  * (regeneration only works while wlroots/ still exists).
  *
- * features from config.mk: (none)
+ * features from config.mk: VULKAN X11_BACKEND XWAYLAND
  */
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE 1
@@ -2843,6 +2843,60 @@ bool wlr_input_device_is_libinput(struct wlr_input_device *device);
 #endif
 
 
+#if WLR_HAS_X11_BACKEND
+/* ===== header: include/wlr/backend/x11.h ===== */
+#ifndef WLR_BACKEND_X11_H
+#define WLR_BACKEND_X11_H
+
+#include <stdbool.h>
+
+#include <wayland-server-core.h>
+
+
+struct wlr_input_device;
+
+/**
+ * Creates a new X11 backend. This backend will be created with no outputs;
+ * you must use wlr_x11_output_create() to add them.
+ *
+ * The `x11_display` argument is the name of the X Display socket. Set
+ * to NULL for the default behaviour of XOpenDisplay().
+ */
+struct wlr_backend *wlr_x11_backend_create(struct wl_event_loop *loop,
+	const char *x11_display);
+
+/**
+ * Adds a new output to this backend. You may remove outputs by destroying them.
+ * Note that if called before initializing the backend, this will return NULL
+ * and your outputs will be created during initialization (and given to you via
+ * the new_output signal).
+ */
+struct wlr_output *wlr_x11_output_create(struct wlr_backend *backend);
+
+/**
+ * Check whether this backend is an X11 backend.
+ */
+bool wlr_backend_is_x11(const struct wlr_backend *backend);
+
+/**
+ * Check whether this input device is an X11 input device.
+ */
+bool wlr_input_device_is_x11(struct wlr_input_device *device);
+
+/**
+ * Check whether this output device is an X11 output device.
+ */
+bool wlr_output_is_x11(const struct wlr_output *output);
+
+/**
+ * Sets the title of a struct wlr_output which is an X11 window.
+ */
+void wlr_x11_output_set_title(struct wlr_output *output, const char *title);
+
+#endif
+
+
+#endif /* WLR_HAS_X11_BACKEND */
 /* ===== header: include/wlr/render/drm_syncobj.h ===== */
 #ifndef WLR_RENDER_DRM_SYNCOBJ_H
 #define WLR_RENDER_DRM_SYNCOBJ_H
@@ -3890,6 +3944,16 @@ void wlr_output_transform_coords(enum wl_output_transform tr, int *x, int *y);
 #define HAVE_XCB_ERRORS 0
 
 #define ICONDIR "/usr/local/share/icons"
+
+#define XWAYLAND_PATH "/usr/bin/Xwayland"
+
+#define HAVE_XWAYLAND_LISTENFD 0
+
+#define HAVE_XWAYLAND_NO_TOUCH_POINTER_EMULATION 0
+
+#define HAVE_XWAYLAND_FORCE_XRANDR_EMULATION 0
+
+#define HAVE_XWAYLAND_TERMINATE_DELAY 0
 
 
 
@@ -14769,6 +14833,46 @@ struct wlr_shm *wlr_shm_create_with_renderer(struct wl_display *display,
 #endif
 
 
+#if WLR_HAS_VULKAN_RENDERER
+/* ===== header: include/wlr/render/vulkan.h ===== */
+/*
+ * This an unstable interface of wlroots. No guarantees are made regarding the
+ * future consistency of this API.
+ */
+#ifndef WLR_USE_UNSTABLE
+#error "Add -DWLR_USE_UNSTABLE to enable unstable wlroots features"
+#endif
+
+#ifndef WLR_RENDER_VULKAN_H
+#define WLR_RENDER_VULKAN_H
+
+#include <vulkan/vulkan_core.h>
+
+struct wlr_vk_image_attribs {
+	VkImage image;
+	VkImageLayout layout;
+	VkFormat format;
+};
+
+struct wlr_renderer *wlr_vk_renderer_create_with_drm_fd(int drm_fd);
+
+VkInstance wlr_vk_renderer_get_instance(struct wlr_renderer *renderer);
+VkPhysicalDevice wlr_vk_renderer_get_physical_device(struct wlr_renderer *renderer);
+VkDevice wlr_vk_renderer_get_device(struct wlr_renderer *renderer);
+uint32_t wlr_vk_renderer_get_queue_family(struct wlr_renderer *renderer);
+
+bool wlr_renderer_is_vk(const struct wlr_renderer *wlr_renderer);
+bool wlr_texture_is_vk(const struct wlr_texture *texture);
+
+void wlr_vk_texture_get_image_attribs(struct wlr_texture *texture,
+	struct wlr_vk_image_attribs *attribs);
+bool wlr_vk_texture_has_alpha(struct wlr_texture *texture);
+
+#endif
+
+
+
+#endif /* WLR_HAS_VULKAN_RENDERER */
 /* ===== header: include/wlr/types/wlr_compositor.h ===== */
 /*
  * This an unstable interface of wlroots. No guarantees are made regarding the
@@ -18006,6 +18110,457 @@ void scene_surface_set_clip(struct wlr_scene_surface *surface, struct wlr_box *c
 #endif
 
 
+#if WLR_HAS_XWAYLAND
+/* ===== header: include/wlr/xwayland/xwayland.h ===== */
+/*
+ * This an unstable interface of wlroots. No guarantees are made regarding the
+ * future consistency of this API.
+ */
+#ifndef WLR_USE_UNSTABLE
+#error "Add -DWLR_USE_UNSTABLE to enable unstable wlroots features"
+#endif
+
+#ifndef WLR_XWAYLAND_XWAYLAND_H
+#define WLR_XWAYLAND_XWAYLAND_H
+
+#include <pixman.h>
+#include <stdbool.h>
+#include <wayland-server-core.h>
+#include <xcb/xcb.h>
+#include <xcb/xcb_ewmh.h>
+#include <xcb/xcb_icccm.h>
+
+struct wlr_box;
+struct wlr_buffer;
+struct wlr_xwm;
+struct wlr_data_source;
+struct wlr_drag;
+
+/**
+ * Xwayland integration.
+ *
+ * This includes a utility to start and monitor the Xwayland process (see
+ * struct wlr_xwayland_server), an implementation of the xwayland_shell_v1
+ * Wayland protocol, and a X11 window manager.
+ *
+ * Compositors are expected to set DISPLAY (see display_name) and listen to the
+ * new_surface event.
+ *
+ * Compositors may want to only expose the xwayland_shell_v1 Wayland global to
+ * the Xwayland client. To do so, they can set up a global filter via
+ * wl_display_set_global_filter() to ensure the global stored in
+ * shell_v1.global is only exposed to the client stored in server.client.
+ */
+struct wlr_xwayland {
+	struct wlr_xwayland_server *server;
+	bool own_server;
+	struct wlr_xwm *xwm;
+	struct wlr_xwayland_shell_v1 *shell_v1;
+
+	// Value the DISPLAY environment variable should be set to by the compositor
+	const char *display_name;
+
+	struct wl_display *wl_display;
+	struct wlr_compositor *compositor;
+	struct wlr_seat *seat;
+
+	struct {
+		struct wl_signal destroy;
+		struct wl_signal ready;
+		struct wl_signal new_surface; // struct wlr_xwayland_surface
+		struct wl_signal remove_startup_info; // struct wlr_xwayland_remove_startup_info_event
+	} events;
+
+	/**
+	 * Add a custom event handler to xwayland. Return true if the event was
+	 * handled or false to use the default wlr-xwayland handler. wlr-xwayland will
+	 * free the event.
+	 */
+	bool (*user_event_handler)(struct wlr_xwayland *wlr_xwayland, xcb_generic_event_t *event);
+
+	void *data;
+
+	struct {
+		struct wlr_buffer *cursor_buffer;
+		struct {
+			int32_t x, y;
+		} cursor_hotspot;
+
+		struct wl_listener server_start;
+		struct wl_listener server_ready;
+		struct wl_listener server_destroy;
+		struct wl_listener seat_destroy;
+		struct wl_listener shell_destroy;
+	} WLR_PRIVATE;
+};
+
+enum wlr_xwayland_surface_decorations {
+	WLR_XWAYLAND_SURFACE_DECORATIONS_ALL = 0,
+	WLR_XWAYLAND_SURFACE_DECORATIONS_NO_BORDER = 1,
+	WLR_XWAYLAND_SURFACE_DECORATIONS_NO_TITLE = 2,
+};
+
+/**
+ * This represents the input focus described as follows:
+ *
+ * https://www.x.org/releases/X11R7.6/doc/xorg-docs/specs/ICCCM/icccm.html#input_focus
+ */
+enum wlr_xwayland_icccm_input_model {
+	WLR_ICCCM_INPUT_MODEL_NONE = 0,
+	WLR_ICCCM_INPUT_MODEL_PASSIVE = 1,
+	WLR_ICCCM_INPUT_MODEL_LOCAL = 2,
+	WLR_ICCCM_INPUT_MODEL_GLOBAL = 3,
+};
+
+/**
+ * The type of window (_NET_WM_WINDOW_TYPE). See:
+ * https://specifications.freedesktop.org/wm-spec/latest/
+ */
+enum wlr_xwayland_net_wm_window_type {
+	WLR_XWAYLAND_NET_WM_WINDOW_TYPE_DESKTOP = 0,
+	WLR_XWAYLAND_NET_WM_WINDOW_TYPE_DOCK,
+	WLR_XWAYLAND_NET_WM_WINDOW_TYPE_TOOLBAR,
+	WLR_XWAYLAND_NET_WM_WINDOW_TYPE_MENU,
+	WLR_XWAYLAND_NET_WM_WINDOW_TYPE_UTILITY,
+	WLR_XWAYLAND_NET_WM_WINDOW_TYPE_SPLASH,
+	WLR_XWAYLAND_NET_WM_WINDOW_TYPE_DIALOG,
+	WLR_XWAYLAND_NET_WM_WINDOW_TYPE_DROPDOWN_MENU,
+	WLR_XWAYLAND_NET_WM_WINDOW_TYPE_POPUP_MENU,
+	WLR_XWAYLAND_NET_WM_WINDOW_TYPE_TOOLTIP,
+	WLR_XWAYLAND_NET_WM_WINDOW_TYPE_NOTIFICATION,
+	WLR_XWAYLAND_NET_WM_WINDOW_TYPE_COMBO,
+	WLR_XWAYLAND_NET_WM_WINDOW_TYPE_DND,
+	WLR_XWAYLAND_NET_WM_WINDOW_TYPE_NORMAL,
+};
+
+/**
+ * An Xwayland user interface component. It has an absolute position in
+ * layout-local coordinates.
+ *
+ * The inner struct wlr_surface is valid once the associate event is emitted.
+ * Compositors can set up e.g. map and unmap listeners at this point. The
+ * struct wlr_surface becomes invalid when the dissociate event is emitted.
+ */
+struct wlr_xwayland_surface {
+	xcb_window_t window_id;
+	struct wlr_xwm *xwm;
+	uint32_t surface_id;
+	uint64_t serial;
+
+	struct wl_list link;
+	struct wl_list stack_link;
+	struct wl_list unpaired_link;
+
+	struct wlr_surface *surface;
+	struct wlr_addon surface_addon;
+
+	int16_t x, y;
+	uint16_t width, height;
+	bool override_redirect;
+	float opacity;
+
+	char *title;
+	char *class;
+	char *instance;
+	char *role;
+	char *startup_id;
+	pid_t pid;
+
+	struct wl_list children; // wlr_xwayland_surface.parent_link
+	struct wlr_xwayland_surface *parent;
+	struct wl_list parent_link; // wlr_xwayland_surface.children
+
+	xcb_atom_t *window_type;
+	size_t window_type_len;
+
+	xcb_atom_t *protocols;
+	size_t protocols_len;
+
+	uint32_t decorations;
+	xcb_icccm_wm_hints_t *hints;
+	xcb_size_hints_t *size_hints;
+	/*
+	 * _NET_WM_STRUT_PARTIAL (used by e.g. XWayland panels).
+	 * Note that right/bottom values are offsets from the lower
+	 * right corner of the X11 screen, and the exact relation
+	 * between X11 screen coordinates and the wlr_output_layout
+	 * depends on the XWayland implementation.
+	 */
+	xcb_ewmh_wm_strut_partial_t *strut_partial;
+
+	bool pinging;
+	struct wl_event_source *ping_timer;
+
+	// _NET_WM_STATE
+	bool modal;
+	bool fullscreen;
+	bool maximized_vert, maximized_horz;
+	bool minimized;
+	bool withdrawn;
+	bool sticky;
+	bool shaded;
+	bool skip_taskbar;
+	bool skip_pager;
+	bool above;
+	bool below;
+	bool demands_attention;
+
+	bool has_alpha;
+	bool has_input_shape;
+	pixman_region32_t input_shape;
+
+	struct {
+		struct wl_signal destroy;
+		struct wl_signal request_configure; // struct wlr_xwayland_surface_configure_event
+		struct wl_signal request_move;
+		struct wl_signal request_resize; // struct wlr_xwayland_resize_event
+		struct wl_signal request_minimize; // struct wlr_xwayland_minimize_event
+		struct wl_signal request_maximize;
+		struct wl_signal request_fullscreen;
+		struct wl_signal request_activate;
+		struct wl_signal request_close;
+		struct wl_signal request_sticky;
+		struct wl_signal request_shaded;
+		struct wl_signal request_skip_taskbar;
+		struct wl_signal request_skip_pager;
+		struct wl_signal request_above;
+		struct wl_signal request_below;
+		struct wl_signal request_demands_attention;
+
+		struct wl_signal associate;
+		struct wl_signal dissociate;
+
+		struct wl_signal set_title;
+		struct wl_signal set_class;
+		struct wl_signal set_role;
+		struct wl_signal set_parent;
+		struct wl_signal set_startup_id;
+		struct wl_signal set_window_type;
+		struct wl_signal set_hints;
+		struct wl_signal set_size_hints;
+		struct wl_signal set_decorations;
+		struct wl_signal set_strut_partial;
+		struct wl_signal set_override_redirect;
+		struct wl_signal set_geometry;
+		struct wl_signal set_opacity;
+		struct wl_signal set_icon;
+		struct wl_signal set_input_shape;
+		struct wl_signal focus_in;
+		struct wl_signal grab_focus;
+		/* can be used to set initial maximized/fullscreen geometry */
+		struct wl_signal map_request;
+		struct wl_signal ping_timeout;
+	} events;
+
+	void *data;
+
+	struct {
+		char *wm_name, *net_wm_name;
+
+		struct wl_listener surface_commit;
+		struct wl_listener surface_map;
+		struct wl_listener surface_unmap;
+	} WLR_PRIVATE;
+};
+
+struct wlr_xwayland_surface_configure_event {
+	struct wlr_xwayland_surface *surface;
+	int16_t x, y;
+	uint16_t width, height;
+	uint16_t mask; // xcb_config_window_t
+};
+
+struct wlr_xwayland_remove_startup_info_event  {
+	const char *id;
+	xcb_window_t window;
+};
+
+struct wlr_xwayland_resize_event {
+	struct wlr_xwayland_surface *surface;
+	uint32_t edges;
+};
+
+struct wlr_xwayland_minimize_event {
+	struct wlr_xwayland_surface *surface;
+	bool minimize;
+};
+
+/** Create an Xwayland server and XWM.
+ *
+ * The server supports a lazy mode in which Xwayland is only started when a
+ * client tries to connect.
+ */
+struct wlr_xwayland *wlr_xwayland_create(struct wl_display *wl_display,
+	struct wlr_compositor *compositor, bool lazy);
+
+/**
+ * Create an XWM from an existing Xwayland server.
+ */
+struct wlr_xwayland *wlr_xwayland_create_with_server(struct wl_display *display,
+	struct wlr_compositor *compositor, struct wlr_xwayland_server *server);
+
+void wlr_xwayland_destroy(struct wlr_xwayland *wlr_xwayland);
+
+void wlr_xwayland_set_cursor(struct wlr_xwayland *wlr_xwayland,
+	struct wlr_buffer *buffer, int32_t hotspot_x, int32_t hotspot_y);
+
+void wlr_xwayland_surface_activate(struct wlr_xwayland_surface *surface,
+	bool activated);
+
+/**
+ * Restack surface relative to sibling.
+ * If sibling is NULL, then the surface is moved to the top or the bottom
+ * of the stack (depending on the mode).
+ */
+void wlr_xwayland_surface_restack(struct wlr_xwayland_surface *surface,
+	struct wlr_xwayland_surface *sibling, enum xcb_stack_mode_t mode);
+
+void wlr_xwayland_surface_configure(struct wlr_xwayland_surface *surface,
+	int16_t x, int16_t y, uint16_t width, uint16_t height);
+
+void wlr_xwayland_surface_close(struct wlr_xwayland_surface *surface);
+
+void wlr_xwayland_surface_set_withdrawn(struct wlr_xwayland_surface *surface,
+	bool withdrawn);
+
+void wlr_xwayland_surface_set_minimized(struct wlr_xwayland_surface *surface,
+	bool minimized);
+
+void wlr_xwayland_surface_set_maximized(struct wlr_xwayland_surface *surface,
+	bool maximized_horz, bool maximized_vert);
+
+void wlr_xwayland_surface_set_fullscreen(struct wlr_xwayland_surface *surface,
+	bool fullscreen);
+
+void wlr_xwayland_surface_set_sticky(
+	struct wlr_xwayland_surface *surface, bool sticky);
+
+void wlr_xwayland_surface_set_shaded(
+	struct wlr_xwayland_surface *surface, bool shaded);
+
+void wlr_xwayland_surface_set_skip_taskbar(
+	struct wlr_xwayland_surface *surface, bool skip_taskbar);
+
+void wlr_xwayland_surface_set_skip_pager(
+	struct wlr_xwayland_surface *surface, bool skip_pager);
+
+void wlr_xwayland_surface_set_above(
+	struct wlr_xwayland_surface *surface, bool above);
+
+void wlr_xwayland_surface_set_below(
+	struct wlr_xwayland_surface *surface, bool below);
+
+void wlr_xwayland_surface_set_demands_attention(
+	struct wlr_xwayland_surface *surface, bool demands_attention);
+
+void wlr_xwayland_set_seat(struct wlr_xwayland *xwayland,
+	struct wlr_seat *seat);
+
+/**
+ * Get a struct wlr_xwayland_surface from a struct wlr_surface.
+ *
+ * If the surface hasn't been created by Xwayland or has no X11 window
+ * associated, NULL is returned.
+ */
+struct wlr_xwayland_surface *wlr_xwayland_surface_try_from_wlr_surface(
+	struct wlr_surface *surface);
+
+/**
+ * Get the effective input region for an Xwayland surface for input handling.
+ */
+void wlr_xwayland_surface_get_input_region(
+	const struct wlr_xwayland_surface *xsurface, pixman_region32_t *region);
+
+/**
+ * Check whether a surface-local point is inside the effective input region of
+ * an Xwayland surface.
+ */
+bool wlr_xwayland_surface_point_accepts_input(
+	const struct wlr_xwayland_surface *xsurface, double sx, double sy);
+
+/**
+ * Offer focus by sending WM_TAKE_FOCUS to a client window supporting it.
+ * The client may accept or ignore the offer. If it accepts, the surface will
+ * emit the focus_in signal notifying the compositor that it has received focus.
+ *
+ * This is a more compatible method of giving focus to windows using the
+ * Globally Active input model (see wlr_xwayland_icccm_input_model()) than
+ * calling wlr_xwayland_surface_activate() unconditionally, since there is no
+ * reliable way to know in advance whether these windows want to be focused.
+ */
+void wlr_xwayland_surface_offer_focus(struct wlr_xwayland_surface *xsurface);
+
+void wlr_xwayland_surface_ping(struct wlr_xwayland_surface *surface);
+
+/**
+ * Returns true if the surface has the given window type.
+ * Note: a surface may have multiple window types set.
+ */
+bool wlr_xwayland_surface_has_window_type(
+	const struct wlr_xwayland_surface *xsurface,
+	enum wlr_xwayland_net_wm_window_type window_type);
+
+/** Metric to guess if an OR window should "receive" focus
+ *
+ * In the pure X setups, window managers usually straight up ignore override
+ * redirect windows, and never touch them. (we have to handle them for mapping)
+ *
+ * When such a window wants to receive keyboard input (e.g. rofi/dzen) it will
+ * use mechanics we don't support (sniffing/grabbing input).
+ * [Sadly this is unrelated to xwayland-keyboard-grab]
+ *
+ * To still support these windows, while keeping general OR semantics as is, we
+ * need to hand a subset of windows focus.
+ * The dirty truth is, we need to hand focus to any Xwayland window, though
+ * pretending this window has focus makes it easier to handle unmap.
+ *
+ * This function provides a handy metric based on the window type to guess if
+ * the OR window wants focus.
+ * It's probably not perfect, nor exactly intended but works in practice.
+ *
+ * Returns: true if the window should receive focus
+ *          false if it should be ignored
+ */
+bool wlr_xwayland_surface_override_redirect_wants_focus(
+	const struct wlr_xwayland_surface *xsurface);
+
+enum wlr_xwayland_icccm_input_model wlr_xwayland_surface_icccm_input_model(
+	const struct wlr_xwayland_surface *xsurface);
+
+/**
+ * Sets the _NET_WORKAREA root window property. The compositor should set
+ * one workarea per virtual desktop. This indicates the usable geometry
+ * (relative to the virtual desktop viewport) that is not covered by
+ * panels, docks, etc. Unfortunately, it is not possible to specify
+ * per-output workareas.
+ */
+void wlr_xwayland_set_workareas(struct wlr_xwayland *wlr_xwayland,
+	const struct wlr_box *workareas, size_t num_workareas);
+
+/**
+ * Fetches the icon set via the _NET_WM_ICON property.
+ *
+ * Returns true on success. The caller is responsible for freeing the reply
+ * using xcb_ewmh_get_wm_icon_reply_wipe().
+ */
+bool wlr_xwayland_surface_fetch_icon(
+	const struct wlr_xwayland_surface *xsurface,
+	xcb_ewmh_get_wm_icon_reply_t *icon_reply);
+
+/**
+ * Get the XCB connection of the XWM.
+ *
+ * The connection is only valid after wlr_xwayland.events.ready, and becomes
+ * invalid on wlr_xwayland_server.events.destroy. In that case, NULL is
+ * returned.
+ */
+xcb_connection_t *wlr_xwayland_get_xwm_connection(
+	struct wlr_xwayland *wlr_xwayland);
+
+#endif
+
+
+#endif /* WLR_HAS_XWAYLAND */
 /* ===== header: include/wlr/types/wlr_gamma_control_v1.h ===== */
 #ifndef WLR_TYPES_WLR_GAMMA_CONTROL_V1_H
 #define WLR_TYPES_WLR_GAMMA_CONTROL_V1_H
@@ -24842,6 +25397,2354 @@ struct wp_single_pixel_buffer_manager_v1_interface {
 #endif
 
 
+/* ===== header: include/util/fd.h ===== */
+#ifndef UTIL_FD_H
+#define UTIL_FD_H
+
+#include <stdbool.h>
+
+bool set_cloexec(int fd, bool cloexec);
+
+#endif
+
+
+/* ===== header: include/util/rect_union.h ===== */
+#ifndef UTIL_RECT_UNION_H
+#define UTIL_RECT_UNION_H
+
+#include <stdlib.h>
+#include <stdbool.h>
+#include <pixman.h>
+#include <wayland-util.h>
+
+/**
+ * `struct rect_union` is a data structure to efficiently accumulate a number
+ * of rectangles and then, when needed, compute a disjoint cover of their union.
+ * (That is: produce a list of disjoint rectangles which covers every point
+ * that was contained in one of the added rectangles.)
+ *
+ * Add rectangles to the union with `rect_union_add()`; to compute the disjoint
+ * union, run `rect_union_evaluate()`, which will place the result in `.region`.
+ * If there were any allocation failures, `.region` will instead contain the
+ * bounding box for the entire list of rectangles.
+ *
+ * Example usage:
+ *
+ *     struct rect_union r;
+ *     rect_union_init(&r);
+ *     for (j in ...) {
+ *         rect_union_add(&r, box[j]);
+ *     }
+ *     const pixman_region32_t *reg = rect_union_evaluate(&r);
+ *     int nboxes;
+ *     pixman_box32_t *boxes = pixman_region32_rectangles(reg, nboxes);
+ *     for (int i = 0; i < nboxes; i++) {
+ *         do_stuff(boxes[i]);
+ *     }
+ *     rect_union_destroy(&r);
+ *
+ */
+struct rect_union {
+	pixman_box32_t bounding_box; // Always up-to-date bounding box
+	pixman_region32_t region; // Updated only on _evaluate()
+
+	struct wl_array unsorted; // pixman_box32_t
+	bool alloc_failure; // If this is true, fall back to computing a bounding box
+};
+
+/**
+ * Initialize *r, disregarding any previous contents.
+ */
+void rect_union_init(struct rect_union *r);
+
+/**
+ * Free heap data associated with *r; should only be called after rect_union_init.
+ * Leaves *r in an invalid state.
+ */
+void rect_union_finish(struct rect_union *r);
+
+/**
+ * Add a rectangle to the union. If `box` is empty or invalid (x2 > x1 || y2 > y1),
+ * do nothing.
+ *
+ * Amortized time: O(1)
+ */
+void rect_union_add(struct rect_union *r, const pixman_box32_t *box);
+
+/**
+ * Compute an exact cover of the rectangles added so far, and return
+ * a pointer to a pixman_region32_t giving that cover. The pointer will
+ * remain valid until the next time *r is modified.
+ *
+ * An internal complexity limit is enforced by rect_union. If exceeded, this
+ * function will instead return a single-rectangle bounding box.
+ *
+ * This may be called multiple times and interleaved with rect_union_add().
+ *
+ * Worst case time: O(t^2), where t is the number of rectangles in the list.
+ * Best case time: O(t), if rectangles are disjoint and have y-x band structure
+ */
+const pixman_region32_t *rect_union_evaluate(struct rect_union *r);
+
+#endif
+
+
+#if WLR_HAS_XWAYLAND
+/* ===== header: include/wlr/xwayland/server.h ===== */
+/*
+ * This an unstable interface of wlroots. No guarantees are made regarding the
+ * future consistency of this API.
+ */
+#ifndef WLR_USE_UNSTABLE
+#error "Add -DWLR_USE_UNSTABLE to enable unstable wlroots features"
+#endif
+
+#ifndef WLR_XWAYLAND_SERVER_H
+#define WLR_XWAYLAND_SERVER_H
+
+#include <stdbool.h>
+#include <sys/types.h>
+#include <time.h>
+#include <wayland-server-core.h>
+
+struct wlr_xwayland_server_options {
+	bool lazy;
+	bool enable_wm;
+	bool no_touch_pointer_emulation;
+	bool force_xrandr_emulation;
+	int terminate_delay; // in seconds, 0 to terminate immediately
+};
+
+struct wlr_xwayland_server {
+	pid_t pid;
+	struct wl_client *client;
+	struct wl_event_source *pipe_source;
+	int wm_fd[2], wl_fd[2];
+	bool ready;
+
+	time_t server_start;
+
+	/* Anything above display is reset on Xwayland restart, rest is conserved */
+
+	int display;
+	char display_name[16];
+	int x_fd[2];
+	struct wl_event_source *x_fd_read_event[2];
+	struct wlr_xwayland_server_options options;
+
+	struct wl_display *wl_display;
+	struct wl_event_source *idle_source;
+
+	struct {
+		struct wl_signal start;
+		struct wl_signal ready;
+		struct wl_signal destroy;
+	} events;
+
+	void *data;
+
+	struct {
+		struct wl_listener client_destroy;
+		struct wl_listener display_destroy;
+	} WLR_PRIVATE;
+};
+
+struct wlr_xwayland_server_ready_event {
+	struct wlr_xwayland_server *server;
+	int wm_fd;
+};
+
+struct wlr_xwayland_server *wlr_xwayland_server_create(
+	struct wl_display *display, struct wlr_xwayland_server_options *options);
+void wlr_xwayland_server_destroy(struct wlr_xwayland_server *server);
+
+#endif
+
+
+#endif /* WLR_HAS_XWAYLAND */
+#if WLR_HAS_XWAYLAND
+/* ===== header: include/wlr/xwayland.h ===== */
+
+
+#endif /* WLR_HAS_XWAYLAND */
+/* ===== header: include/xwayland/selection.h ===== */
+#ifndef XWAYLAND_SELECTION_H
+#define XWAYLAND_SELECTION_H
+
+#include <stdbool.h>
+#include <xcb/xfixes.h>
+#include <wayland-util.h>
+
+#define INCR_CHUNK_SIZE (64 * 1024)
+
+#define XDND_VERSION 5
+
+struct wlr_primary_selection_source;
+
+struct wlr_xwm_selection;
+
+struct wlr_drag;
+struct wlr_data_source;
+
+struct wlr_xwm_selection_transfer {
+	struct wlr_xwm_selection *selection;
+
+	bool incr;
+	bool flush_property_on_delete;
+	bool property_set;
+	struct wl_array source_data;
+	int wl_client_fd;
+	struct wl_event_source *event_source;
+	struct wl_list link;
+
+	// when sending to x11
+	xcb_selection_request_event_t request;
+
+	// when receiving from x11
+	int property_start;
+	xcb_get_property_reply_t *property_reply;
+	xcb_window_t incoming_window;
+};
+
+struct wlr_xwm_selection {
+	struct wlr_xwm *xwm;
+
+	xcb_atom_t atom;
+	xcb_window_t window;
+	xcb_window_t owner;
+	xcb_timestamp_t timestamp;
+
+	struct wl_list incoming;
+	struct wl_list outgoing;
+};
+
+struct wlr_xwm_selection_transfer *
+xwm_selection_find_incoming_transfer_by_window(
+	struct wlr_xwm_selection *selection, xcb_window_t window);
+
+void xwm_selection_transfer_remove_event_source(
+	struct wlr_xwm_selection_transfer *transfer);
+void xwm_selection_transfer_close_wl_client_fd(
+	struct wlr_xwm_selection_transfer *transfer);
+void xwm_selection_transfer_destroy_property_reply(
+	struct wlr_xwm_selection_transfer *transfer);
+void xwm_selection_transfer_init(struct wlr_xwm_selection_transfer *transfer,
+	struct wlr_xwm_selection *selection);
+void xwm_selection_transfer_destroy(
+	struct wlr_xwm_selection_transfer *transfer);
+
+void xwm_selection_transfer_destroy_outgoing(
+	struct wlr_xwm_selection_transfer *transfer);
+
+xcb_atom_t xwm_mime_type_to_atom(struct wlr_xwm *xwm, char *mime_type);
+char *xwm_mime_type_from_atom(struct wlr_xwm *xwm, xcb_atom_t atom);
+struct wlr_xwm_selection *xwm_get_selection(struct wlr_xwm *xwm,
+	xcb_atom_t selection_atom);
+
+void xwm_send_incr_chunk(struct wlr_xwm_selection_transfer *transfer);
+void xwm_handle_selection_request(struct wlr_xwm *xwm,
+	xcb_selection_request_event_t *req);
+void xwm_handle_selection_destroy_notify(struct wlr_xwm *xwm,
+		xcb_destroy_notify_event_t *event);
+
+void xwm_get_incr_chunk(struct wlr_xwm_selection_transfer *transfer);
+void xwm_handle_selection_notify(struct wlr_xwm *xwm,
+	xcb_selection_notify_event_t *event);
+int xwm_handle_xfixes_selection_notify(struct wlr_xwm *xwm,
+	xcb_xfixes_selection_notify_event_t *event);
+bool data_source_is_xwayland(const struct wlr_data_source *wlr_source);
+bool primary_selection_source_is_xwayland(
+	const struct wlr_primary_selection_source *wlr_source);
+
+void xwm_seat_handle_start_drag(struct wlr_xwm *xwm, struct wlr_drag *drag);
+
+void xwm_selection_init(struct wlr_xwm_selection *selection,
+	struct wlr_xwm *xwm, xcb_atom_t atom);
+void xwm_selection_finish(struct wlr_xwm_selection *selection);
+
+#endif
+
+
+/* ===== header: include/xwayland/xwm.h ===== */
+#ifndef XWAYLAND_XWM_H
+#define XWAYLAND_XWM_H
+
+#include <wayland-server-core.h>
+#include <xcb/render.h>
+
+#if HAVE_XCB_ERRORS
+#include <xcb/xcb_errors.h>
+#endif
+
+/* This is in xcb/xcb_event.h, but pulling xcb-util just for a constant
+ * others redefine anyway is meh
+ */
+#define XCB_EVENT_RESPONSE_TYPE_MASK (0x7f)
+
+enum atom_name {
+	WL_SURFACE_ID,
+	WL_SURFACE_SERIAL,
+	WM_DELETE_WINDOW,
+	WM_PROTOCOLS,
+	WM_HINTS,
+	WM_NORMAL_HINTS,
+	WM_SIZE_HINTS,
+	WM_WINDOW_ROLE,
+	MOTIF_WM_HINTS,
+	UTF8_STRING,
+	WM_S0,
+	NET_SUPPORTED,
+	NET_WM_CM_S0,
+	NET_WM_PID,
+	NET_WM_NAME,
+	NET_WM_STATE,
+	NET_WM_STRUT_PARTIAL,
+	NET_WM_WINDOW_TYPE,
+	NET_WM_ICON,
+	WM_TAKE_FOCUS,
+	WINDOW,
+	NET_ACTIVE_WINDOW,
+	NET_CLOSE_WINDOW,
+	NET_WM_MOVERESIZE,
+	NET_SUPPORTING_WM_CHECK,
+	NET_WM_STATE_FOCUSED,
+	NET_WM_STATE_MODAL,
+	NET_WM_STATE_FULLSCREEN,
+	NET_WM_STATE_MAXIMIZED_VERT,
+	NET_WM_STATE_MAXIMIZED_HORZ,
+	NET_WM_STATE_HIDDEN,
+	NET_WM_STATE_STICKY,
+	NET_WM_STATE_SHADED,
+	NET_WM_STATE_SKIP_TASKBAR,
+	NET_WM_STATE_SKIP_PAGER,
+	NET_WM_STATE_ABOVE,
+	NET_WM_STATE_BELOW,
+	NET_WM_STATE_DEMANDS_ATTENTION,
+	NET_WM_PING,
+	WM_CHANGE_STATE,
+	WM_STATE,
+	CLIPBOARD,
+	PRIMARY,
+	WL_SELECTION,
+	TARGETS,
+	CLIPBOARD_MANAGER,
+	INCR,
+	TEXT,
+	TIMESTAMP,
+	DELETE,
+	NET_STARTUP_ID,
+	NET_STARTUP_INFO,
+	NET_STARTUP_INFO_BEGIN,
+	NET_WM_WINDOW_OPACITY,
+	NET_WM_WINDOW_TYPE_NORMAL,
+	NET_WM_WINDOW_TYPE_UTILITY,
+	NET_WM_WINDOW_TYPE_TOOLTIP,
+	NET_WM_WINDOW_TYPE_DND,
+	NET_WM_WINDOW_TYPE_DROPDOWN_MENU,
+	NET_WM_WINDOW_TYPE_POPUP_MENU,
+	NET_WM_WINDOW_TYPE_COMBO,
+	NET_WM_WINDOW_TYPE_MENU,
+	NET_WM_WINDOW_TYPE_NOTIFICATION,
+	NET_WM_WINDOW_TYPE_SPLASH,
+	NET_WM_WINDOW_TYPE_DESKTOP,
+	NET_WM_WINDOW_TYPE_DOCK,
+	NET_WM_WINDOW_TYPE_TOOLBAR,
+	NET_WM_WINDOW_TYPE_DIALOG,
+	DND_SELECTION,
+	DND_AWARE,
+	DND_STATUS,
+	DND_POSITION,
+	DND_ENTER,
+	DND_LEAVE,
+	DND_DROP,
+	DND_FINISHED,
+	DND_PROXY,
+	DND_TYPE_LIST,
+	DND_ACTION_MOVE,
+	DND_ACTION_COPY,
+	DND_ACTION_ASK,
+	DND_ACTION_PRIVATE,
+	NET_CLIENT_LIST,
+	NET_CLIENT_LIST_STACKING,
+	NET_WORKAREA,
+	ATOM_LAST // keep last
+};
+
+struct wlr_xwm {
+	struct wlr_xwayland *xwayland;
+	struct wl_event_source *event_source;
+	struct wlr_seat *seat;
+	uint32_t ping_timeout;
+
+	xcb_atom_t atoms[ATOM_LAST];
+	xcb_connection_t *xcb_conn;
+	xcb_screen_t *screen;
+	xcb_window_t window;
+	xcb_window_t no_focus_window;
+	xcb_visualid_t visual_id;
+	xcb_colormap_t colormap;
+	xcb_render_pictformat_t render_format_id;
+	xcb_cursor_t cursor;
+
+	struct wlr_xwm_selection clipboard_selection;
+	struct wlr_xwm_selection primary_selection;
+	struct wlr_xwm_selection dnd_selection;
+
+	struct wlr_xwayland_surface *focus_surface;
+	struct wlr_xwayland_surface *offered_focus;
+
+	// Surfaces in creation order
+	struct wl_list surfaces; // wlr_xwayland_surface.link
+	// Surfaces in bottom-to-top stacking order, for _NET_CLIENT_LIST_STACKING
+	struct wl_list surfaces_in_stack_order; // wlr_xwayland_surface.stack_link
+	struct wl_list unpaired_surfaces; // wlr_xwayland_surface.unpaired_link
+	struct wl_list pending_startup_ids; // pending_startup_id
+
+	struct wlr_drag *drag;
+	struct wlr_xwayland_surface *drag_focus;
+	struct wlr_xwayland_surface *drop_focus;
+
+	const xcb_query_extension_reply_t *xfixes;
+	const xcb_query_extension_reply_t *xres;
+	const xcb_query_extension_reply_t *shape;
+	bool shape_input_supported;
+	uint32_t xfixes_major_version;
+#if HAVE_XCB_ERRORS
+	xcb_errors_context_t *errors_context;
+#endif
+	unsigned int last_focus_seq;
+
+	struct wl_listener compositor_new_surface;
+	struct wl_listener compositor_destroy;
+	struct wl_listener shell_v1_new_surface;
+	struct wl_listener shell_v1_destroy;
+	struct wl_listener seat_set_selection;
+	struct wl_listener seat_set_primary_selection;
+	struct wl_listener seat_start_drag;
+	struct wl_listener seat_drag_focus;
+	struct wl_listener seat_drag_motion;
+	struct wl_listener seat_drag_drop;
+	struct wl_listener seat_drag_destroy;
+	struct wl_listener seat_drag_source_destroy;
+	struct wl_listener drag_focus_destroy;
+	struct wl_listener drop_focus_destroy;
+};
+
+// xwm_create takes ownership of wm_fd and will close it under all circumstances.
+struct wlr_xwm *xwm_create(struct wlr_xwayland *wlr_xwayland, int wm_fd);
+
+void xwm_destroy(struct wlr_xwm *xwm);
+
+void xwm_set_cursor(struct wlr_xwm *xwm, struct wlr_buffer *buffer,
+	int32_t hotspot_x, int32_t hotspot_y);
+
+int xwm_handle_selection_event(struct wlr_xwm *xwm, xcb_generic_event_t *event);
+int xwm_handle_selection_client_message(struct wlr_xwm *xwm,
+	xcb_client_message_event_t *ev);
+void xwm_seat_unlink_drag_handlers(struct wlr_xwm *xwm);
+
+void xwm_set_seat(struct wlr_xwm *xwm, struct wlr_seat *seat);
+
+char *xwm_get_atom_name(struct wlr_xwm *xwm, xcb_atom_t atom);
+bool xwm_atoms_contains(struct wlr_xwm *xwm, xcb_atom_t *atoms,
+	size_t num_atoms, enum atom_name needle);
+
+xcb_void_cookie_t xwm_send_event_with_size(xcb_connection_t *c,
+	uint8_t propagate, xcb_window_t destination,
+	uint32_t event_mask, const void *event, uint32_t length);
+
+void xwm_schedule_flush(struct wlr_xwm *xwm);
+
+#endif
+
+
+#if WLR_HAS_XWAYLAND
+/* ===== header: xwayland/sockets.h ===== */
+#ifndef XWAYLAND_SOCKETS_H
+#define XWAYLAND_SOCKETS_H
+
+#include <stdbool.h>
+
+void unlink_display_sockets(int display);
+int open_display_sockets(int socks[2]);
+
+#endif
+
+
+#endif /* WLR_HAS_XWAYLAND */
+#if WLR_HAS_XWAYLAND
+/* ===== header: include/wlr/xwayland/shell.h ===== */
+/*
+ * This an unstable interface of wlroots. No guarantees are made regarding the
+ * future consistency of this API.
+ */
+#ifndef WLR_USE_UNSTABLE
+#error "Add -DWLR_USE_UNSTABLE to enable unstable wlroots features"
+#endif
+
+#ifndef WLR_XWAYLAND_SHELL_H
+#define WLR_XWAYLAND_SHELL_H
+
+#include <stdbool.h>
+#include <wayland-server-core.h>
+
+/**
+ * The Xwayland shell.
+ *
+ * This is a shell only exposed to Xwayland.
+ */
+struct wlr_xwayland_shell_v1 {
+	struct wl_global *global;
+
+	struct {
+		struct wl_signal destroy;
+		struct wl_signal new_surface; // struct wlr_xwayland_surface_v1
+	} events;
+
+	struct {
+		struct wl_client *client;
+		struct wl_list surfaces; // wlr_xwayland_surface_v1.link
+
+		struct wl_listener display_destroy;
+		struct wl_listener client_destroy;
+	} WLR_PRIVATE;
+};
+
+/**
+ * An Xwayland shell surface.
+ */
+struct wlr_xwayland_surface_v1 {
+	struct wlr_surface *surface;
+	uint64_t serial;
+
+	struct {
+		struct wl_resource *resource;
+		struct wl_list link;
+		struct wlr_xwayland_shell_v1 *shell;
+		bool added;
+	} WLR_PRIVATE;
+};
+
+/**
+ * Create the xwayland_shell_v1 global.
+ *
+ * Compositors should add a global filter (see wl_display_set_global_filter())
+ * to only expose this global to Xwayland clients.
+ */
+struct wlr_xwayland_shell_v1 *wlr_xwayland_shell_v1_create(
+	struct wl_display *display, uint32_t version);
+
+/**
+ * Destroy the xwayland_shell_v1 global.
+ */
+void wlr_xwayland_shell_v1_destroy(struct wlr_xwayland_shell_v1 *shell);
+
+/**
+ * Allow a client to bind to the xwayland_shell_v1 global.
+ */
+void wlr_xwayland_shell_v1_set_client(struct wlr_xwayland_shell_v1 *shell,
+	struct wl_client *client);
+
+/**
+ * Get a Wayland surface from an xwayland_shell_v1 serial.
+ *
+ * Returns NULL if the serial hasn't been associated with any surface.
+ */
+struct wlr_surface *wlr_xwayland_shell_v1_surface_from_serial(
+	struct wlr_xwayland_shell_v1 *shell, uint64_t serial);
+
+#endif
+
+
+#endif /* WLR_HAS_XWAYLAND */
+/* ===== header: amalgamate-build/protocol/xwayland-shell-v1-protocol.h ===== */
+/* Generated by wayland-scanner 1.26.0 */
+
+#ifndef XWAYLAND_SHELL_V1_SERVER_PROTOCOL_H
+#define XWAYLAND_SHELL_V1_SERVER_PROTOCOL_H
+
+#include <stdint.h>
+#include <stddef.h>
+#include "wayland-server.h"
+
+#ifdef  __cplusplus
+extern "C" {
+#endif
+
+struct wl_client;
+struct wl_resource;
+
+/**
+ * @page page_xwayland_shell_v1 The xwayland_shell_v1 protocol
+ * Protocol for associating X11 windows to wl_surfaces
+ *
+ * @section page_desc_xwayland_shell_v1 Description
+ *
+ * This protocol adds a xwayland_surface role which allows an Xwayland
+ * server to associate an X11 window to a wl_surface.
+ *
+ * Before this protocol, this would be done via the Xwayland server
+ * providing the wl_surface's resource id via the a client message with
+ * the WL_SURFACE_ID atom on the X window.
+ * This was problematic as a race could occur if the wl_surface
+ * associated with a WL_SURFACE_ID for a window was destroyed before the
+ * client message was processed by the compositor and another surface
+ * (or other object) had taken its id due to recycling.
+ *
+ * This protocol solves the problem by moving the X11 window to wl_surface
+ * association step to the Wayland side, which means that the association
+ * cannot happen out-of-sync with the resource lifetime of the wl_surface.
+ *
+ * This protocol avoids duplicating the race on the other side by adding a
+ * non-zero monotonic serial number which is entirely unique that is set on
+ * both the wl_surface (via. xwayland_surface_v1's set_serial method) and
+ * the X11 window (via. the `WL_SURFACE_SERIAL` client message) that can be
+ * used to associate them, and synchronize the two timelines.
+ *
+ * The key words "must", "must not", "required", "shall", "shall not",
+ * "should", "should not", "recommended",  "may", and "optional" in this
+ * document are to be interpreted as described in IETF RFC 2119.
+ *
+ * Warning! The protocol described in this file is currently in the testing
+ * phase. Backward compatible changes may be added together with the
+ * corresponding interface version bump. Backward incompatible changes can
+ * only be done by creating a new major version of the extension.
+ *
+ * @section page_ifaces_xwayland_shell_v1 Interfaces
+ * - @subpage page_iface_xwayland_shell_v1 - context object for Xwayland shell
+ * - @subpage page_iface_xwayland_surface_v1 - interface for associating Xwayland windows to wl_surfaces
+ * @section page_copyright_xwayland_shell_v1 Copyright
+ * <pre>
+ *
+ * Copyright © 2022 Joshua Ashton
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a
+ * copy of this software and associated documentation files (the "Software"),
+ * to deal in the Software without restriction, including without limitation
+ * the rights to use, copy, modify, merge, publish, distribute, sublicense,
+ * and/or sell copies of the Software, and to permit persons to whom the
+ * Software is furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice (including the next
+ * paragraph) shall be included in all copies or substantial portions of the
+ * Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL
+ * THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+ * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+ * DEALINGS IN THE SOFTWARE.
+ * </pre>
+ */
+struct wl_surface;
+struct xwayland_shell_v1;
+struct xwayland_surface_v1;
+
+#ifndef XWAYLAND_SHELL_V1_INTERFACE
+#define XWAYLAND_SHELL_V1_INTERFACE
+/**
+ * @page page_iface_xwayland_shell_v1 xwayland_shell_v1
+ * @section page_iface_xwayland_shell_v1_desc Description
+ *
+ * xwayland_shell_v1 is a singleton global object that
+ * provides the ability to create a xwayland_surface_v1 object
+ * for a given wl_surface.
+ *
+ * This interface is intended to be bound by the Xwayland server.
+ *
+ * A compositor must not allow clients other than Xwayland to
+ * bind to this interface. A compositor should hide this global
+ * from other clients' wl_registry.
+ * A client the compositor does not consider to be an Xwayland
+ * server attempting to bind this interface will result in
+ * an implementation-defined error.
+ *
+ * An Xwayland server that has bound this interface must not
+ * set the `WL_SURFACE_ID` atom on a window.
+ * @section page_iface_xwayland_shell_v1_api API
+ * See @ref iface_xwayland_shell_v1.
+ */
+/**
+ * @defgroup iface_xwayland_shell_v1 The xwayland_shell_v1 interface
+ *
+ * xwayland_shell_v1 is a singleton global object that
+ * provides the ability to create a xwayland_surface_v1 object
+ * for a given wl_surface.
+ *
+ * This interface is intended to be bound by the Xwayland server.
+ *
+ * A compositor must not allow clients other than Xwayland to
+ * bind to this interface. A compositor should hide this global
+ * from other clients' wl_registry.
+ * A client the compositor does not consider to be an Xwayland
+ * server attempting to bind this interface will result in
+ * an implementation-defined error.
+ *
+ * An Xwayland server that has bound this interface must not
+ * set the `WL_SURFACE_ID` atom on a window.
+ */
+extern const struct wl_interface xwayland_shell_v1_interface;
+#endif
+#ifndef XWAYLAND_SURFACE_V1_INTERFACE
+#define XWAYLAND_SURFACE_V1_INTERFACE
+/**
+ * @page page_iface_xwayland_surface_v1 xwayland_surface_v1
+ * @section page_iface_xwayland_surface_v1_desc Description
+ *
+ * An Xwayland surface is a surface managed by an Xwayland server.
+ * It is used for associating surfaces to Xwayland windows.
+ *
+ * The Xwayland server associated with actions in this interface is
+ * determined by the Wayland client making the request.
+ *
+ * The client must call wl_surface.commit on the corresponding wl_surface
+ * for the xwayland_surface_v1 state to take effect.
+ * @section page_iface_xwayland_surface_v1_api API
+ * See @ref iface_xwayland_surface_v1.
+ */
+/**
+ * @defgroup iface_xwayland_surface_v1 The xwayland_surface_v1 interface
+ *
+ * An Xwayland surface is a surface managed by an Xwayland server.
+ * It is used for associating surfaces to Xwayland windows.
+ *
+ * The Xwayland server associated with actions in this interface is
+ * determined by the Wayland client making the request.
+ *
+ * The client must call wl_surface.commit on the corresponding wl_surface
+ * for the xwayland_surface_v1 state to take effect.
+ */
+extern const struct wl_interface xwayland_surface_v1_interface;
+#endif
+
+#ifndef XWAYLAND_SHELL_V1_ERROR_ENUM
+#define XWAYLAND_SHELL_V1_ERROR_ENUM
+enum xwayland_shell_v1_error {
+	/**
+	 * given wl_surface has another role
+	 */
+	XWAYLAND_SHELL_V1_ERROR_ROLE = 0,
+};
+#endif /* XWAYLAND_SHELL_V1_ERROR_ENUM */
+
+#ifndef XWAYLAND_SHELL_V1_ERROR_ENUM_IS_VALID
+#define XWAYLAND_SHELL_V1_ERROR_ENUM_IS_VALID
+/**
+ * @ingroup iface_xwayland_shell_v1
+ * Validate a xwayland_shell_v1 error value.
+ *
+ * @return true on success, false on error.
+ * @ref xwayland_shell_v1_error
+ */
+static inline bool
+xwayland_shell_v1_error_is_valid(uint32_t value, uint32_t version) {
+	switch (value) {
+	case XWAYLAND_SHELL_V1_ERROR_ROLE:
+		return version >= 1;
+	default:
+		return false;
+	}
+}
+#endif /* XWAYLAND_SHELL_V1_ERROR_ENUM_IS_VALID */
+
+/**
+ * @ingroup iface_xwayland_shell_v1
+ * @struct xwayland_shell_v1_interface
+ */
+struct xwayland_shell_v1_interface {
+	/**
+	 * destroy the Xwayland shell object
+	 *
+	 * Destroy the xwayland_shell_v1 object.
+	 *
+	 * The child objects created via this interface are unaffected.
+	 */
+	void (*destroy)(struct wl_client *client,
+			struct wl_resource *resource);
+	/**
+	 * assign the xwayland_surface surface role
+	 *
+	 * Create an xwayland_surface_v1 interface for a given wl_surface
+	 * object and gives it the xwayland_surface role.
+	 *
+	 * It is illegal to create an xwayland_surface_v1 for a wl_surface
+	 * which already has an assigned role and this will result in the
+	 * `role` protocol error.
+	 *
+	 * See the documentation of xwayland_surface_v1 for more details
+	 * about what an xwayland_surface_v1 is and how it is used.
+	 */
+	void (*get_xwayland_surface)(struct wl_client *client,
+				     struct wl_resource *resource,
+				     uint32_t id,
+				     struct wl_resource *surface);
+};
+
+
+/**
+ * @ingroup iface_xwayland_shell_v1
+ */
+#define XWAYLAND_SHELL_V1_DESTROY_SINCE_VERSION 1
+/**
+ * @ingroup iface_xwayland_shell_v1
+ */
+#define XWAYLAND_SHELL_V1_GET_XWAYLAND_SURFACE_SINCE_VERSION 1
+
+#ifndef XWAYLAND_SURFACE_V1_ERROR_ENUM
+#define XWAYLAND_SURFACE_V1_ERROR_ENUM
+enum xwayland_surface_v1_error {
+	/**
+	 * given wl_surface is already associated with an X11 window
+	 */
+	XWAYLAND_SURFACE_V1_ERROR_ALREADY_ASSOCIATED = 0,
+	/**
+	 * serial was not valid
+	 */
+	XWAYLAND_SURFACE_V1_ERROR_INVALID_SERIAL = 1,
+};
+#endif /* XWAYLAND_SURFACE_V1_ERROR_ENUM */
+
+#ifndef XWAYLAND_SURFACE_V1_ERROR_ENUM_IS_VALID
+#define XWAYLAND_SURFACE_V1_ERROR_ENUM_IS_VALID
+/**
+ * @ingroup iface_xwayland_surface_v1
+ * Validate a xwayland_surface_v1 error value.
+ *
+ * @return true on success, false on error.
+ * @ref xwayland_surface_v1_error
+ */
+static inline bool
+xwayland_surface_v1_error_is_valid(uint32_t value, uint32_t version) {
+	switch (value) {
+	case XWAYLAND_SURFACE_V1_ERROR_ALREADY_ASSOCIATED:
+		return version >= 1;
+	case XWAYLAND_SURFACE_V1_ERROR_INVALID_SERIAL:
+		return version >= 1;
+	default:
+		return false;
+	}
+}
+#endif /* XWAYLAND_SURFACE_V1_ERROR_ENUM_IS_VALID */
+
+/**
+ * @ingroup iface_xwayland_surface_v1
+ * @struct xwayland_surface_v1_interface
+ */
+struct xwayland_surface_v1_interface {
+	/**
+	 * associates a Xwayland window to a wl_surface
+	 *
+	 * Associates an Xwayland window to a wl_surface. The association
+	 * state is double-buffered, see wl_surface.commit.
+	 *
+	 * The `serial_lo` and `serial_hi` parameters specify a non-zero
+	 * monotonic serial number which is entirely unique and provided by
+	 * the Xwayland server equal to the serial value provided by a
+	 * client message with a message type of the `WL_SURFACE_SERIAL`
+	 * atom on the X11 window for this surface to be associated to.
+	 *
+	 * The serial value in the `WL_SURFACE_SERIAL` client message is
+	 * specified as having the lo-bits specified in `l[0]` and the
+	 * hi-bits specified in `l[1]`.
+	 *
+	 * If the serial value provided by `serial_lo` and `serial_hi` is
+	 * not valid, the `invalid_serial` protocol error will be raised.
+	 *
+	 * An X11 window may be associated with multiple surfaces
+	 * throughout its lifespan. (eg. unmapping and remapping a window).
+	 *
+	 * For each wl_surface, this state must not be committed more than
+	 * once, otherwise the `already_associated` protocol error will be
+	 * raised.
+	 * @param serial_lo The lower 32-bits of the serial number associated with the X11 window
+	 * @param serial_hi The upper 32-bits of the serial number associated with the X11 window
+	 */
+	void (*set_serial)(struct wl_client *client,
+			   struct wl_resource *resource,
+			   uint32_t serial_lo,
+			   uint32_t serial_hi);
+	/**
+	 * destroy the Xwayland surface object
+	 *
+	 * Destroy the xwayland_surface_v1 object.
+	 *
+	 * Any already existing associations are unaffected by this action.
+	 */
+	void (*destroy)(struct wl_client *client,
+			struct wl_resource *resource);
+};
+
+
+/**
+ * @ingroup iface_xwayland_surface_v1
+ */
+#define XWAYLAND_SURFACE_V1_SET_SERIAL_SINCE_VERSION 1
+/**
+ * @ingroup iface_xwayland_surface_v1
+ */
+#define XWAYLAND_SURFACE_V1_DESTROY_SINCE_VERSION 1
+
+#ifdef  __cplusplus
+}
+#endif
+
+#endif
+
+
+/* ===== header: include/wlr/util/edges.h ===== */
+/*
+ * This is a stable interface of wlroots. Future changes will be limited to:
+ *
+ * - New functions
+ * - New struct members
+ * - New enum members
+ *
+ * Note that wlroots does not make an ABI compatibility promise - in the future,
+ * the layout and size of structs used by wlroots may change, requiring code
+ * depending on this header to be recompiled (but not edited).
+ *
+ * Breaking changes are announced in the release notes and follow a 1-year
+ * deprecation schedule.
+ */
+
+#ifndef WLR_UTIL_EDGES_H
+#define WLR_UTIL_EDGES_H
+
+enum wlr_edges {
+	WLR_EDGE_NONE = 0,
+	WLR_EDGE_TOP = 1 << 0,
+	WLR_EDGE_BOTTOM = 1 << 1,
+	WLR_EDGE_LEFT = 1 << 2,
+	WLR_EDGE_RIGHT = 1 << 3,
+};
+
+#endif
+
+
+/* ===== header: include/wlr/xcursor.h ===== */
+/*
+ * Copyright © 2012 Intel Corporation
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining
+ * a copy of this software and associated documentation files (the
+ * "Software"), to deal in the Software without restriction, including
+ * without limitation the rights to use, copy, modify, merge, publish,
+ * distribute, sublicense, and/or sell copies of the Software, and to
+ * permit persons to whom the Software is furnished to do so, subject to
+ * the following conditions:
+ *
+ * The above copyright notice and this permission notice (including the
+ * next paragraph) shall be included in all copies or substantial
+ * portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+ * EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+ * MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+ * NONINFRINGEMENT.  IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS
+ * BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN
+ * ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+ * CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
+
+/*
+ * This is a stable interface of wlroots. Future changes will be limited to:
+ *
+ * - New functions
+ * - New struct members
+ * - New enum members
+ *
+ * Note that wlroots does not make an ABI compatibility promise - in the future,
+ * the layout and size of structs used by wlroots may change, requiring code
+ * depending on this header to be recompiled (but not edited).
+ *
+ * Breaking changes are announced in the release notes and follow a 1-year
+ * deprecation schedule.
+ */
+
+#ifndef WLR_XCURSOR_H
+#define WLR_XCURSOR_H
+
+#include <stdint.h>
+
+/**
+ * A still cursor image.
+ *
+ * The buffer contains pixels laid out in a packed DRM_FORMAT_ARGB8888 format.
+ */
+struct wlr_xcursor_image {
+	uint32_t width; /* actual width */
+	uint32_t height; /* actual height */
+	uint32_t hotspot_x; /* hot-spot x (must be inside image) */
+	uint32_t hotspot_y; /* hot-spot y (must be inside image) */
+	uint32_t delay; /* animation delay to next frame (ms) */
+	uint8_t *buffer; /* pixel data */
+
+	struct {
+		struct wlr_readonly_data_buffer *readonly_buffer;
+	} WLR_PRIVATE;
+};
+
+/**
+ * A cursor.
+ *
+ * If the cursor is animated, it may contain more than a single image.
+ */
+struct wlr_xcursor {
+	unsigned int image_count;
+	struct wlr_xcursor_image **images;
+	char *name;
+	uint32_t total_delay; /* total duration of the animation in ms */
+};
+
+/**
+ * Container for an Xcursor theme.
+ */
+struct wlr_xcursor_theme {
+	unsigned int cursor_count;
+	struct wlr_xcursor **cursors;
+	char *name;
+	int size;
+};
+
+/**
+ * Loads the named Xcursor theme.
+ *
+ * This is useful if you need cursor images for your compositor to use when a
+ * client-side cursor is not available or you wish to override client-side
+ * cursors for a particular UI interaction (such as using a grab cursor when
+ * moving a window around).
+ *
+ * The size is given in pixels.
+ *
+ * If a cursor theme with the given name couldn't be loaded, a fallback theme
+ * is loaded.
+ *
+ * On error, NULL is returned.
+ */
+struct wlr_xcursor_theme *wlr_xcursor_theme_load(const char *name, int size);
+
+/**
+ * Destroy a cursor theme.
+ *
+ * This implicitly destroys all child cursors and cursor images.
+ */
+void wlr_xcursor_theme_destroy(struct wlr_xcursor_theme *theme);
+
+/**
+ * Obtain a cursor for the specified name (e.g. "default").
+ *
+ * If the cursor could not be found, NULL is returned.
+ */
+struct wlr_xcursor *wlr_xcursor_theme_get_cursor(
+	struct wlr_xcursor_theme *theme, const char *name);
+
+/**
+ * Find the frame for a given elapsed time in a cursor animation.
+ *
+ * This function converts a timestamp (in ms) to a cursor image index.
+ */
+int wlr_xcursor_frame(struct wlr_xcursor *cursor, uint32_t time);
+
+/**
+ * Get a struct wlr_buffer from a cursor image.
+ */
+struct wlr_buffer *wlr_xcursor_image_get_buffer(struct wlr_xcursor_image *image);
+
+/**
+ * Get the name of the resize cursor for the given edges.
+ */
+const char *wlr_xcursor_get_resize_name(enum wlr_edges edges);
+
+#endif
+
+
+/* ===== header: include/backend/x11.h ===== */
+#ifndef BACKEND_X11_H
+#define BACKEND_X11_H
+
+
+#include <stdbool.h>
+
+#include <wayland-server-core.h>
+#include <xcb/xcb.h>
+#include <xcb/present.h>
+
+#include <pixman.h>
+
+
+#if HAVE_XCB_ERRORS
+#include <xcb/xcb_errors.h>
+#endif
+
+#undef XCB_EVENT_RESPONSE_TYPE_MASK
+#define XCB_EVENT_RESPONSE_TYPE_MASK 0x7f
+
+struct wlr_x11_backend;
+
+struct wlr_x11_output {
+	struct wlr_output wlr_output;
+	struct wlr_x11_backend *x11;
+	struct wl_list link; // wlr_x11_backend.outputs
+
+	xcb_window_t win;
+	xcb_present_event_t present_event_id;
+
+	int32_t win_width, win_height;
+
+	struct wlr_pointer pointer;
+
+	struct wlr_touch touch;
+	struct wl_list touchpoints; // wlr_x11_touchpoint.link
+
+	struct wl_list buffers; // wlr_x11_buffer.link
+
+	pixman_region32_t exposed;
+
+	uint64_t last_msc;
+
+	struct {
+		struct wlr_swapchain *swapchain;
+		xcb_render_picture_t pic;
+	} cursor;
+};
+
+struct wlr_x11_touchpoint {
+	uint32_t x11_id;
+	int wayland_id;
+	struct wl_list link; // wlr_x11_output.touch_points
+};
+
+struct wlr_x11_backend {
+	struct wlr_backend backend;
+	struct wl_event_loop *event_loop;
+	bool started;
+
+	xcb_connection_t *xcb;
+	xcb_screen_t *screen;
+	xcb_depth_t *depth;
+	xcb_visualid_t visualid;
+	xcb_colormap_t colormap;
+	xcb_cursor_t transparent_cursor;
+	xcb_render_pictformat_t argb32;
+
+	bool have_shm;
+	bool have_dri3;
+	uint32_t dri3_major_version, dri3_minor_version;
+
+	size_t requested_outputs;
+	struct wl_list outputs; // wlr_x11_output.link
+
+	struct wlr_keyboard keyboard;
+
+	int drm_fd;
+	struct wlr_drm_format_set dri3_formats;
+	struct wlr_drm_format_set shm_formats;
+	const struct wlr_x11_format *x11_format;
+	struct wlr_drm_format_set primary_dri3_formats;
+	struct wlr_drm_format_set primary_shm_formats;
+	struct wl_event_source *event_source;
+
+	struct {
+		xcb_atom_t wm_protocols;
+		xcb_atom_t wm_delete_window;
+		xcb_atom_t net_wm_name;
+		xcb_atom_t utf8_string;
+		xcb_atom_t variable_refresh;
+	} atoms;
+
+	// The time we last received an event
+	xcb_timestamp_t time;
+
+#if HAVE_XCB_ERRORS
+	xcb_errors_context_t *errors_context;
+#endif
+
+	uint8_t present_opcode;
+	uint8_t xinput_opcode;
+
+	struct wl_listener event_loop_destroy;
+};
+
+struct wlr_x11_buffer {
+	struct wlr_x11_backend *x11;
+	struct wlr_buffer *buffer;
+	xcb_pixmap_t pixmap;
+	struct wl_list link; // wlr_x11_output.buffers
+	struct wl_listener buffer_destroy;
+	size_t n_busy;
+};
+
+struct wlr_x11_format {
+	uint32_t drm;
+	uint8_t depth, bpp;
+};
+
+struct wlr_x11_backend *get_x11_backend_from_backend(
+	struct wlr_backend *wlr_backend);
+struct wlr_x11_output *get_x11_output_from_window_id(
+	struct wlr_x11_backend *x11, xcb_window_t window);
+
+extern const struct wlr_keyboard_impl x11_keyboard_impl;
+extern const struct wlr_pointer_impl x11_pointer_impl;
+extern const struct wlr_touch_impl x11_touch_impl;
+
+void handle_x11_xinput_event(struct wlr_x11_backend *x11,
+		xcb_ge_generic_event_t *event);
+void update_x11_pointer_position(struct wlr_x11_output *output,
+	xcb_timestamp_t time);
+
+void handle_x11_configure_notify(struct wlr_x11_output *output,
+	xcb_configure_notify_event_t *event);
+void handle_x11_present_event(struct wlr_x11_backend *x11,
+	xcb_ge_generic_event_t *event);
+
+#endif
+
+
+/* ===== header: include/render/vulkan.h ===== */
+#ifndef RENDER_VULKAN_H
+#define RENDER_VULKAN_H
+
+#include <stdint.h>
+#include <string.h>
+#include <stdbool.h>
+#include <vulkan/vulkan.h>
+
+struct wlr_vk_descriptor_pool;
+struct wlr_vk_texture;
+
+struct wlr_vk_instance {
+	VkInstance instance;
+	VkDebugUtilsMessengerEXT messenger;
+
+	struct {
+		PFN_vkCreateDebugUtilsMessengerEXT createDebugUtilsMessengerEXT;
+		PFN_vkDestroyDebugUtilsMessengerEXT destroyDebugUtilsMessengerEXT;
+	} api;
+};
+
+// Creates and initializes a vulkan instance.
+// The debug parameter determines if validation layers are enabled and a
+// debug messenger created.
+struct wlr_vk_instance *vulkan_instance_create(bool debug);
+void vulkan_instance_destroy(struct wlr_vk_instance *ini);
+
+// Logical vulkan device state.
+struct wlr_vk_device {
+	struct wlr_vk_instance *instance;
+
+	VkPhysicalDevice phdev;
+	VkDevice dev;
+
+	int drm_fd;
+
+	bool sync_file_import_export;
+	bool implicit_sync_interop;
+	bool sampler_ycbcr_conversion;
+
+	// we only ever need one queue for rendering and transfer commands
+	uint32_t queue_family;
+	VkQueue queue;
+
+	struct {
+		PFN_vkGetMemoryFdPropertiesKHR vkGetMemoryFdPropertiesKHR;
+		PFN_vkWaitSemaphoresKHR vkWaitSemaphoresKHR;
+		PFN_vkGetSemaphoreCounterValueKHR vkGetSemaphoreCounterValueKHR;
+		PFN_vkGetSemaphoreFdKHR vkGetSemaphoreFdKHR;
+		PFN_vkImportSemaphoreFdKHR vkImportSemaphoreFdKHR;
+		PFN_vkQueueSubmit2KHR vkQueueSubmit2KHR;
+		PFN_vkBindImageMemory2KHR vkBindImageMemory2KHR;
+		PFN_vkCreateSamplerYcbcrConversionKHR vkCreateSamplerYcbcrConversionKHR;
+		PFN_vkDestroySamplerYcbcrConversionKHR vkDestroySamplerYcbcrConversionKHR;
+		PFN_vkGetImageMemoryRequirements2KHR vkGetImageMemoryRequirements2KHR;
+	} api;
+
+	uint32_t format_prop_count;
+	struct wlr_vk_format_props *format_props;
+	struct wlr_drm_format_set dmabuf_render_formats;
+	struct wlr_drm_format_set dmabuf_texture_formats;
+	struct wlr_drm_format_set shm_texture_formats;
+
+	float timestamp_period;
+	uint32_t timestamp_valid_bits;
+};
+
+// Tries to find the VkPhysicalDevice for the given drm fd.
+// Might find none and return VK_NULL_HANDLE.
+VkPhysicalDevice vulkan_find_drm_phdev(struct wlr_vk_instance *ini, int drm_fd);
+int vulkan_open_phdev_drm_fd(VkPhysicalDevice phdev);
+
+// Creates a device for the given instance and physical device.
+struct wlr_vk_device *vulkan_device_create(struct wlr_vk_instance *ini,
+	VkPhysicalDevice phdev);
+void vulkan_device_destroy(struct wlr_vk_device *dev);
+
+// Tries to find any memory bit for the given vulkan device that
+// supports the given flags and is set in req_bits (e.g. if memory
+// type 2 is ok, (req_bits & (1 << 2)) must not be 0.
+// Set req_bits to 0xFFFFFFFF to allow all types.
+int vulkan_find_mem_type(struct wlr_vk_device *device,
+	VkMemoryPropertyFlags flags, uint32_t req_bits);
+
+struct wlr_vk_format {
+	uint32_t drm;
+	VkFormat vk;
+	VkFormat vk_srgb; // sRGB version of the format, or 0 if nonexistent
+};
+
+extern const VkImageUsageFlags vulkan_render_usage, vulkan_shm_tex_usage, vulkan_dma_tex_usage;
+
+// Returns all known format mappings.
+// Might not be supported for gpu/usecase.
+const struct wlr_vk_format *vulkan_get_format_list(size_t *len);
+const struct wlr_vk_format *vulkan_get_format_from_drm(uint32_t drm_format);
+
+struct wlr_vk_format_modifier_props {
+	VkDrmFormatModifierPropertiesEXT props;
+	VkExtent2D max_extent;
+	bool has_mutable_srgb;
+};
+
+struct wlr_vk_format_props {
+	struct wlr_vk_format format;
+
+	struct {
+		VkExtent2D max_extent;
+		VkFormatFeatureFlags features;
+		bool has_mutable_srgb;
+	} shm;
+
+	struct {
+		uint32_t render_mod_count;
+		struct wlr_vk_format_modifier_props *render_mods;
+
+		uint32_t texture_mod_count;
+		struct wlr_vk_format_modifier_props *texture_mods;
+	} dmabuf;
+};
+
+void vulkan_format_props_query(struct wlr_vk_device *dev,
+	const struct wlr_vk_format *format);
+const struct wlr_vk_format_modifier_props *vulkan_format_props_find_modifier(
+	const struct wlr_vk_format_props *props, uint64_t mod, bool render);
+void vulkan_format_props_finish(struct wlr_vk_format_props *props);
+bool vulkan_format_is_ycbcr(const struct wlr_vk_format *format);
+
+struct wlr_vk_pipeline_layout_key {
+	enum wlr_scale_filter_mode filter_mode;
+
+	// for YCbCr pipelines only
+	struct {
+		const struct wlr_vk_format *format;
+		enum wlr_color_encoding encoding;
+		enum wlr_color_range range;
+	} ycbcr;
+};
+
+struct wlr_vk_pipeline_layout {
+	struct wlr_vk_pipeline_layout_key key;
+
+	VkPipelineLayout vk;
+	VkDescriptorSetLayout ds;
+	VkSampler sampler;
+
+	// for YCbCr pipelines only
+	struct {
+		VkSamplerYcbcrConversion conversion;
+		VkFormat format;
+	} ycbcr;
+
+	struct wl_list link; // struct wlr_vk_renderer.pipeline_layouts
+};
+
+// Constants used to pick the color transform for the texture drawing
+// fragment shader. Must match those in shaders/texture.frag
+enum wlr_vk_texture_transform {
+	WLR_VK_TEXTURE_TRANSFORM_IDENTITY = 0,
+	WLR_VK_TEXTURE_TRANSFORM_SRGB = 1,
+	WLR_VK_TEXTURE_TRANSFORM_ST2084_PQ = 2,
+	WLR_VK_TEXTURE_TRANSFORM_GAMMA22 = 3,
+	WLR_VK_TEXTURE_TRANSFORM_BT1886 = 4,
+};
+
+enum wlr_vk_shader_source {
+	WLR_VK_SHADER_SOURCE_TEXTURE,
+	WLR_VK_SHADER_SOURCE_SINGLE_COLOR,
+};
+
+// Constants used to pick the color transform for the blend-to-output
+// fragment shader. Must match those in shaders/output.frag
+enum wlr_vk_output_transform {
+	WLR_VK_OUTPUT_TRANSFORM_IDENTITY = 0,
+	WLR_VK_OUTPUT_TRANSFORM_INVERSE_SRGB = 1,
+	WLR_VK_OUTPUT_TRANSFORM_INVERSE_ST2084_PQ = 2,
+	WLR_VK_OUTPUT_TRANSFORM_LUT3D = 3,
+	WLR_VK_OUTPUT_TRANSFORM_INVERSE_GAMMA22 = 4,
+	WLR_VK_OUTPUT_TRANSFORM_INVERSE_BT1886 = 5,
+};
+
+struct wlr_vk_pipeline_key {
+	struct wlr_vk_pipeline_layout_key layout;
+	enum wlr_vk_shader_source source;
+	enum wlr_render_blend_mode blend_mode;
+
+	// only used if source is texture
+	enum wlr_vk_texture_transform texture_transform;
+};
+
+struct wlr_vk_pipeline {
+	struct wlr_vk_pipeline_key key;
+
+	VkPipeline vk;
+	const struct wlr_vk_pipeline_layout *layout;
+	struct wlr_vk_render_format_setup *setup;
+	struct wl_list link; // struct wlr_vk_render_format_setup
+};
+
+// For each format we want to render, we need a separate renderpass
+// and therefore also separate pipelines.
+struct wlr_vk_render_format_setup {
+	struct wl_list link; // wlr_vk_renderer.render_format_setups
+	const struct wlr_vk_format *render_format; // used in renderpass
+	bool use_blending_buffer;
+	bool use_srgb;
+	VkRenderPass render_pass;
+	VkRenderPass render_pass_clear;
+
+	VkPipeline output_pipe_identity;
+	VkPipeline output_pipe_srgb;
+	VkPipeline output_pipe_pq;
+	VkPipeline output_pipe_lut3d;
+	VkPipeline output_pipe_gamma22;
+	VkPipeline output_pipe_bt1886;
+
+	struct wlr_vk_renderer *renderer;
+	struct wl_list pipelines; // struct wlr_vk_pipeline.link
+};
+
+// Final output framebuffer and image view
+struct wlr_vk_render_buffer_out {
+	VkImageView image_view;
+	VkFramebuffer framebuffer;
+	bool transitioned;
+};
+
+// Renderer-internal representation of an wlr_buffer imported for rendering.
+struct wlr_vk_render_buffer {
+	struct wlr_buffer *wlr_buffer;
+	struct wlr_addon addon;
+	struct wlr_vk_renderer *renderer;
+	struct wl_list link; // wlr_vk_renderer.buffers
+
+	VkDeviceMemory memories[WLR_DMABUF_MAX_PLANES];
+	uint32_t mem_count;
+	VkImage image;
+
+	// Framebuffer and image view for rendering directly onto the buffer image,
+	// without any color transform.
+	struct {
+		struct wlr_vk_render_buffer_out out;
+		struct wlr_vk_render_format_setup *render_setup;
+	} linear;
+
+	// Framebuffer and image view for rendering directly onto the buffer image.
+	// This requires that the image support an _SRGB VkFormat, and does
+	// not work with color transforms.
+	struct {
+		struct wlr_vk_render_buffer_out out;
+		struct wlr_vk_render_format_setup *render_setup;
+	} srgb;
+
+	// Framebuffer, image view, and blending image to render indirectly
+	// onto the buffer image. This works for general image types and permits
+	// color transforms.
+	struct {
+		struct wlr_vk_render_buffer_out out;
+		struct wlr_vk_render_format_setup *render_setup;
+
+		VkImage blend_image;
+		VkImageView blend_image_view;
+		VkDeviceMemory blend_memory;
+		VkDescriptorSet blend_descriptor_set;
+		struct wlr_vk_descriptor_pool *blend_attachment_pool;
+		bool blend_transitioned;
+	} two_pass;
+};
+
+bool vulkan_setup_one_pass_framebuffer(struct wlr_vk_render_buffer *buffer,
+	const struct wlr_dmabuf_attributes *dmabuf, bool srgb);
+bool vulkan_setup_two_pass_framebuffer(struct wlr_vk_render_buffer *buffer,
+	const struct wlr_dmabuf_attributes *dmabuf);
+
+struct wlr_vk_command_buffer {
+	VkCommandBuffer vk;
+	bool recording;
+	uint64_t timeline_point;
+	// Textures to destroy after the command buffer completes
+	struct wl_list destroy_textures; // wlr_vk_texture.destroy_link
+	// Color transform to unref after the command buffer completes
+	struct wlr_color_transform *color_transform;
+
+	// For DMA-BUF implicit sync interop, may be NULL
+	VkSemaphore binary_semaphore;
+
+	struct wl_array wait_semaphores; // VkSemaphore
+};
+
+#define VULKAN_COMMAND_BUFFERS_CAP 64
+
+// Vulkan wlr_renderer implementation on top of a wlr_vk_device.
+struct wlr_vk_renderer {
+	struct wlr_renderer wlr_renderer;
+	struct wlr_backend *backend;
+	struct wlr_vk_device *dev;
+
+	VkCommandPool command_pool;
+
+	VkShaderModule vert_module;
+	VkShaderModule tex_frag_module;
+	VkShaderModule quad_frag_module;
+	VkShaderModule output_module;
+
+	struct wl_list pipeline_layouts; // struct wlr_vk_pipeline_layout.link
+
+	// for blend->output subpass
+	VkPipelineLayout output_pipe_layout;
+	VkDescriptorSetLayout output_ds_srgb_layout;
+	VkDescriptorSetLayout output_ds_lut3d_layout;
+	VkSampler output_sampler_lut3d;
+	// descriptor set indicating dummy 1x1x1 image, for use in the lut3d slot
+	VkDescriptorSet output_ds_lut3d_dummy;
+	struct wlr_vk_descriptor_pool *output_ds_lut3d_dummy_pool;
+
+	size_t last_output_pool_size;
+	struct wl_list output_descriptor_pools; // wlr_vk_descriptor_pool.link
+
+	// dummy sampler to bind when output shader is not using a lookup table
+	VkImage dummy3d_image;
+	VkDeviceMemory dummy3d_mem;
+	VkImageView dummy3d_image_view;
+	bool dummy3d_image_transitioned;
+
+	VkSemaphore timeline_semaphore;
+	uint64_t timeline_point;
+
+	size_t last_pool_size;
+	struct wl_list descriptor_pools; // wlr_vk_descriptor_pool.link
+	struct wl_list render_format_setups; // wlr_vk_render_format_setup.link
+
+
+	struct wl_list textures; // wlr_vk_texture.link
+	// Textures to return to foreign queue
+	struct wl_list foreign_textures; // wlr_vk_texture.foreign_link
+
+	struct wl_list render_buffers; // wlr_vk_render_buffer.link
+
+	struct wl_list color_transforms; // wlr_vk_color_transform.link
+
+	// Pool of command buffers
+	struct wlr_vk_command_buffer command_buffers[VULKAN_COMMAND_BUFFERS_CAP];
+
+	struct {
+		struct wlr_vk_command_buffer *cb;
+		uint64_t last_timeline_point;
+		struct wl_list buffers; // wlr_vk_stage_buffer.link
+	} stage;
+
+	struct {
+		bool initialized;
+		uint32_t drm_format;
+		uint32_t width, height;
+		VkImage dst_image;
+		VkDeviceMemory dst_img_memory;
+	} read_pixels_cache;
+};
+
+// vertex shader push constant range data
+struct wlr_vk_vert_pcr_data {
+	float proj_packed[6];
+	float uv_off[2];
+	float uv_size[2];
+	float padding[2];
+};
+
+struct wlr_vk_frag_texture_pcr_data {
+	float matrix[4][4]; // only a 3x3 subset is used
+	float alpha;
+	float luminance_multiplier;
+};
+
+struct wlr_vk_frag_output_pcr_data {
+	float matrix[4][4]; // only a 3x3 subset is used
+	float lut_3d_offset;
+	float lut_3d_scale;
+};
+
+struct wlr_vk_texture_view {
+	struct wl_list link; // struct wlr_vk_texture.views
+	const struct wlr_vk_pipeline_layout *layout;
+	bool srgb;
+
+	VkDescriptorSet ds;
+	VkImageView image_view;
+	struct wlr_vk_descriptor_pool *ds_pool;
+};
+
+struct wlr_vk_pipeline *setup_get_or_create_pipeline(
+	struct wlr_vk_render_format_setup *setup,
+	const struct wlr_vk_pipeline_key *key);
+struct wlr_vk_pipeline_layout *get_or_create_pipeline_layout(
+	struct wlr_vk_renderer *renderer,
+	const struct wlr_vk_pipeline_layout_key *key);
+struct wlr_vk_texture_view *vulkan_texture_get_or_create_view(
+	struct wlr_vk_texture *texture,
+	const struct wlr_vk_pipeline_layout *layout, bool srgb);
+
+// Creates a vulkan renderer for the given device.
+struct wlr_renderer *vulkan_renderer_create_for_device(struct wlr_vk_device *dev);
+
+// stage utility - for uploading/retrieving data
+// Gets an command buffer in recording state which is guaranteed to be
+// executed before the next frame.
+VkCommandBuffer vulkan_record_stage_cb(struct wlr_vk_renderer *renderer);
+
+// Submits the current stage command buffer and waits until it has
+// finished execution.
+bool vulkan_submit_stage_wait(struct wlr_vk_renderer *renderer, int wait_sync_file_fd);
+
+struct wlr_vk_render_timer {
+	struct wlr_render_timer base;
+	struct wlr_vk_renderer *renderer;
+	VkQueryPool query_pool;
+};
+
+struct wlr_vk_render_pass_texture {
+	struct wlr_vk_texture *texture;
+
+	struct wlr_drm_syncobj_timeline *wait_timeline;
+	uint64_t wait_point;
+};
+
+struct wlr_vk_render_pass {
+	struct wlr_render_pass base;
+	struct wlr_vk_renderer *renderer;
+	struct wlr_vk_render_buffer *render_buffer;
+	struct wlr_vk_render_buffer_out *render_buffer_out;
+	struct wlr_vk_render_format_setup *render_setup;
+	struct wlr_vk_command_buffer *command_buffer;
+	struct rect_union updated_region;
+	VkPipeline bound_pipeline;
+	float projection[9];
+	bool failed;
+	bool two_pass; // rendering via intermediate blending buffer
+	struct wlr_color_transform *color_transform;
+
+	struct wlr_drm_syncobj_timeline *signal_timeline;
+	uint64_t signal_point;
+
+	struct wlr_vk_render_timer *timer;
+
+	struct wl_array textures; // struct wlr_vk_render_pass_texture
+};
+
+struct wlr_vk_render_pass *vulkan_begin_render_pass(struct wlr_vk_renderer *renderer,
+	struct wlr_vk_render_buffer *buffer, const struct wlr_buffer_pass_options *options);
+
+// Suballocates a buffer span with the given size from the staging ring buffer
+// that is mapped for CPU access. vulkan_stage_mark_submit must be called after
+// allocations are made to mark the timeline point after which the allocations
+// will be released. The start of the span will be a multiple of alignment.
+struct wlr_vk_buffer_span vulkan_get_stage_span(
+	struct wlr_vk_renderer *renderer, VkDeviceSize size,
+	VkDeviceSize alignment);
+
+// Records a watermark on all staging buffers with new allocations with the
+// specified timeline point. Once the timeline point is passed, the span will
+// be reclaimed by vulkan_stage_buffer_reclaim.
+void vulkan_stage_mark_submit(struct wlr_vk_renderer *renderer,
+	uint64_t timeline_point);
+
+// Tries to allocate a texture descriptor set. Will additionally
+// return the pool it was allocated from when successful (for freeing it later).
+struct wlr_vk_descriptor_pool *vulkan_alloc_texture_ds(
+	struct wlr_vk_renderer *renderer, VkDescriptorSetLayout ds_layout,
+	VkDescriptorSet *ds);
+
+// Tries to allocate a descriptor set for the blending image. Will
+// additionally return the pool it was allocated from when successful
+// (for freeing it later).
+struct wlr_vk_descriptor_pool *vulkan_alloc_blend_ds(
+	struct wlr_vk_renderer *renderer, VkDescriptorSet *ds);
+
+// Frees the given descriptor set from the pool its pool.
+void vulkan_free_ds(struct wlr_vk_renderer *renderer,
+	struct wlr_vk_descriptor_pool *pool, VkDescriptorSet ds);
+struct wlr_vk_format_props *vulkan_format_props_from_drm(
+	struct wlr_vk_device *dev, uint32_t drm_format);
+struct wlr_vk_renderer *vulkan_get_renderer(struct wlr_renderer *r);
+
+struct wlr_vk_command_buffer *vulkan_acquire_command_buffer(
+	struct wlr_vk_renderer *renderer);
+uint64_t vulkan_end_command_buffer(struct wlr_vk_command_buffer *cb,
+	struct wlr_vk_renderer *renderer);
+void vulkan_reset_command_buffer(struct wlr_vk_command_buffer *cb);
+bool vulkan_wait_command_buffer(struct wlr_vk_command_buffer *cb,
+	struct wlr_vk_renderer *renderer);
+VkSemaphore vulkan_command_buffer_wait_sync_file(struct wlr_vk_renderer *renderer,
+	struct wlr_vk_command_buffer *render_cb, size_t sem_index, int sync_file_fd);
+
+bool vulkan_sync_render_pass_release(struct wlr_vk_renderer *renderer,
+	struct wlr_vk_render_pass *pass);
+bool vulkan_sync_foreign_texture_acquire(struct wlr_vk_texture *texture,
+	int sync_file_fds[static WLR_DMABUF_MAX_PLANES]);
+bool vulkan_sync_render_buffer_acquire(struct wlr_vk_render_buffer *render_buffer,
+	int sync_file_fds[static WLR_DMABUF_MAX_PLANES]);
+
+bool vulkan_read_pixels(struct wlr_vk_renderer *vk_renderer,
+	VkFormat src_format, VkImage src_image,
+	uint32_t drm_format, uint32_t stride,
+	uint32_t width, uint32_t height, uint32_t src_x, uint32_t src_y,
+	uint32_t dst_x, uint32_t dst_y, void *data,
+	struct wlr_drm_syncobj_timeline *wait_timeline, uint64_t wait_point);
+
+// State (e.g. image texture) associated with a surface.
+struct wlr_vk_texture {
+	struct wlr_texture wlr_texture;
+	struct wlr_vk_renderer *renderer;
+	uint32_t mem_count;
+	VkDeviceMemory memories[WLR_DMABUF_MAX_PLANES];
+	VkImage image;
+	const struct wlr_vk_format *format;
+	struct wlr_vk_command_buffer *last_used_cb; // to track when it can be destroyed
+	bool dmabuf_imported;
+	bool owned; // if dmabuf_imported: whether we have ownership of the image
+	bool transitioned; // if dma_imported: whether we transitioned it away from preinit
+	bool has_alpha; // whether the image is has alpha channel
+	bool using_mutable_srgb; // can be accessed through _SRGB format view
+	struct wl_list foreign_link; // wlr_vk_renderer.foreign_textures
+	struct wl_list destroy_link; // wlr_vk_command_buffer.destroy_textures
+	struct wl_list link; // wlr_vk_renderer.textures
+
+	// If imported from a wlr_buffer
+	struct wlr_buffer *buffer;
+	struct wlr_addon buffer_addon;
+
+	struct wl_list views; // struct wlr_vk_texture_view.link
+};
+
+struct wlr_vk_texture *vulkan_get_texture(struct wlr_texture *wlr_texture);
+VkImage vulkan_import_dmabuf(struct wlr_vk_renderer *renderer,
+	const struct wlr_dmabuf_attributes *attribs,
+	VkDeviceMemory mems[static WLR_DMABUF_MAX_PLANES], uint32_t *n_mems,
+	bool for_render, bool *using_mutable_srgb);
+struct wlr_texture *vulkan_texture_from_buffer(
+	struct wlr_renderer *wlr_renderer, struct wlr_buffer *buffer);
+void vulkan_texture_destroy(struct wlr_vk_texture *texture);
+
+struct wlr_vk_descriptor_pool {
+	VkDescriptorPool pool;
+	uint32_t free; // number of textures that can be allocated
+	struct wl_list link; // wlr_vk_renderer.descriptor_pools
+};
+
+struct wlr_vk_stage_watermark {
+	VkDeviceSize head;
+	uint64_t timeline_point;
+};
+
+// Ring buffer for staging transfers
+struct wlr_vk_stage_buffer {
+	struct wl_list link; // wlr_vk_renderer.stage.buffers
+	VkBuffer buffer;
+	VkDeviceMemory memory;
+	VkDeviceSize buf_size;
+	void *cpu_mapping;
+
+	VkDeviceSize head;
+	VkDeviceSize tail;
+
+	struct wl_array watermarks; // struct wlr_vk_stage_watermark
+	int empty_gc_cnt;
+};
+
+// Suballocated range on a staging ring buffer.
+struct wlr_vk_buffer_span {
+	struct wlr_vk_stage_buffer *buffer;
+	VkDeviceSize offset;
+	VkDeviceSize size;
+};
+
+// Suballocate a span of size bytes from a staging ring buffer, with the
+// returned offset rounded up to the given alignment. Returns the byte offset
+// of the allocation, or (VkDeviceSize)-1 if the buffer is too full to fit it.
+VkDeviceSize vulkan_stage_buffer_alloc(struct wlr_vk_stage_buffer *buf,
+	VkDeviceSize size, VkDeviceSize alignment);
+
+// Free all allocations covered by watermarks whose timeline point has been
+// reached.
+void vulkan_stage_buffer_reclaim(struct wlr_vk_stage_buffer *buf,
+	uint64_t current_point);
+
+// Prepared form for a color transform
+struct wlr_vk_color_transform {
+	struct wlr_addon addon; // owned by: wlr_vk_renderer
+	struct wl_list link; // wlr_vk_renderer, list of all color transforms
+
+	// if populated, carries the entire transform, other parameters are to be ignored
+	struct {
+		size_t dim;
+		VkImage image;
+		VkImageView image_view;
+		VkDeviceMemory memory;
+		VkDescriptorSet ds;
+		struct wlr_vk_descriptor_pool *ds_pool;
+	} lut_3d;
+
+	float color_matrix[9];
+	enum wlr_color_transfer_function inverse_eotf;
+};
+void vk_color_transform_destroy(struct wlr_addon *addon);
+
+// util
+const char *vulkan_strerror(VkResult err);
+void vulkan_change_layout(VkCommandBuffer cb, VkImage img,
+	VkImageLayout ol, VkPipelineStageFlags srcs, VkAccessFlags srca,
+	VkImageLayout nl, VkPipelineStageFlags dsts, VkAccessFlags dsta);
+
+#if __STDC_VERSION__ >= 202311L
+
+#define wlr_vk_error(fmt, res, ...) wlr_log(WLR_ERROR, fmt ": %s (%d)", \
+	vulkan_strerror(res), res __VA_OPT__(,) __VA_ARGS__)
+
+#else
+
+#undef wlr_vk_error
+#define wlr_vk_error(fmt, res, ...) wlr_log(WLR_ERROR, fmt ": %s (%d)", \
+	vulkan_strerror(res), res, ##__VA_ARGS__)
+
+#endif
+
+#endif // RENDER_VULKAN_H
+
+
+/* ===== header: amalgamate-build/render/vulkan/shaders/common.vert.h ===== */
+	// 1116.6.0
+const uint32_t common_vert_data[] = {
+	0x07230203,0x00010000,0x0008000b,0x00000060,0x00000000,0x00020011,0x00000001,0x0006000b,
+	0x00000001,0x4c534c47,0x6474732e,0x3035342e,0x00000000,0x0003000e,0x00000000,0x00000001,
+	0x0009000f,0x00000000,0x00000004,0x6e69616d,0x00000000,0x0000002f,0x0000003d,0x00000046,
+	0x00000053,0x00030003,0x00000002,0x000001c2,0x00040005,0x00000004,0x6e69616d,0x00000000,
+	0x00040005,0x0000000a,0x6a6f7270,0x00000000,0x00030005,0x0000000f,0x004f4255,0x00060006,
+	0x0000000f,0x00000000,0x6a6f7270,0x6361705f,0x0064656b,0x00060006,0x0000000f,0x00000001,
+	0x6f5f7675,0x65736666,0x00000074,0x00050006,0x0000000f,0x00000002,0x735f7675,0x00657a69,
+	0x00050006,0x0000000f,0x00000003,0x64646170,0x00676e69,0x00040005,0x00000011,0x61746164,
+	0x00000000,0x00030005,0x0000002d,0x00736f70,0x00060005,0x0000002f,0x565f6c67,0x65747265,
+	0x646e4978,0x00007865,0x00050005,0x0000003d,0x74736e69,0x6365725f,0x00000074,0x00030005,
+	0x00000046,0x00007675,0x00060005,0x00000051,0x505f6c67,0x65567265,0x78657472,0x00000000,
+	0x00060006,0x00000051,0x00000000,0x505f6c67,0x7469736f,0x006e6f69,0x00070006,0x00000051,
+	0x00000001,0x505f6c67,0x746e696f,0x657a6953,0x00000000,0x00070006,0x00000051,0x00000002,
+	0x435f6c67,0x4470696c,0x61747369,0x0065636e,0x00070006,0x00000051,0x00000003,0x435f6c67,
+	0x446c6c75,0x61747369,0x0065636e,0x00030005,0x00000053,0x00000000,0x00040047,0x0000000d,
+	0x00000006,0x00000004,0x00030047,0x0000000f,0x00000002,0x00050048,0x0000000f,0x00000000,
+	0x00000023,0x00000000,0x00050048,0x0000000f,0x00000001,0x00000023,0x00000018,0x00050048,
+	0x0000000f,0x00000002,0x00000023,0x00000020,0x00050048,0x0000000f,0x00000003,0x00000023,
+	0x00000028,0x00040047,0x0000002f,0x0000000b,0x0000002a,0x00040047,0x0000003d,0x0000001e,
+	0x00000000,0x00040047,0x00000046,0x0000001e,0x00000000,0x00030047,0x00000051,0x00000002,
+	0x00050048,0x00000051,0x00000000,0x0000000b,0x00000000,0x00050048,0x00000051,0x00000001,
+	0x0000000b,0x00000001,0x00050048,0x00000051,0x00000002,0x0000000b,0x00000003,0x00050048,
+	0x00000051,0x00000003,0x0000000b,0x00000004,0x00020013,0x00000002,0x00030021,0x00000003,
+	0x00000002,0x00030016,0x00000006,0x00000020,0x00040017,0x00000007,0x00000006,0x00000003,
+	0x00040018,0x00000008,0x00000007,0x00000003,0x00040020,0x00000009,0x00000007,0x00000008,
+	0x00040015,0x0000000b,0x00000020,0x00000000,0x0004002b,0x0000000b,0x0000000c,0x00000006,
+	0x0004001c,0x0000000d,0x00000006,0x0000000c,0x00040017,0x0000000e,0x00000006,0x00000002,
+	0x0006001e,0x0000000f,0x0000000d,0x0000000e,0x0000000e,0x0000000e,0x00040020,0x00000010,
+	0x00000009,0x0000000f,0x0004003b,0x00000010,0x00000011,0x00000009,0x00040015,0x00000012,
+	0x00000020,0x00000001,0x0004002b,0x00000012,0x00000013,0x00000000,0x00040020,0x00000014,
+	0x00000009,0x00000006,0x0004002b,0x00000012,0x00000017,0x00000003,0x0004002b,0x00000006,
+	0x0000001a,0x00000000,0x0004002b,0x00000012,0x0000001b,0x00000001,0x0004002b,0x00000012,
+	0x0000001e,0x00000004,0x0004002b,0x00000012,0x00000021,0x00000002,0x0004002b,0x00000012,
+	0x00000024,0x00000005,0x0004002b,0x00000006,0x00000027,0x3f800000,0x00040020,0x0000002c,
+	0x00000007,0x0000000e,0x00040020,0x0000002e,0x00000001,0x00000012,0x0004003b,0x0000002e,
+	0x0000002f,0x00000001,0x0004002b,0x00000006,0x00000034,0x3f000000,0x00040017,0x0000003b,
+	0x00000006,0x00000004,0x00040020,0x0000003c,0x00000001,0x0000003b,0x0004003b,0x0000003c,
+	0x0000003d,0x00000001,0x00040020,0x00000045,0x00000003,0x0000000e,0x0004003b,0x00000045,
+	0x00000046,0x00000003,0x00040020,0x00000047,0x00000009,0x0000000e,0x0004002b,0x0000000b,
+	0x0000004f,0x00000001,0x0004001c,0x00000050,0x00000006,0x0000004f,0x0006001e,0x00000051,
+	0x0000003b,0x00000006,0x00000050,0x00000050,0x00040020,0x00000052,0x00000003,0x00000051,
+	0x0004003b,0x00000052,0x00000053,0x00000003,0x00040020,0x0000005e,0x00000003,0x0000003b,
+	0x00050036,0x00000002,0x00000004,0x00000000,0x00000003,0x000200f8,0x00000005,0x0004003b,
+	0x00000009,0x0000000a,0x00000007,0x0004003b,0x0000002c,0x0000002d,0x00000007,0x00060041,
+	0x00000014,0x00000015,0x00000011,0x00000013,0x00000013,0x0004003d,0x00000006,0x00000016,
+	0x00000015,0x00060041,0x00000014,0x00000018,0x00000011,0x00000013,0x00000017,0x0004003d,
+	0x00000006,0x00000019,0x00000018,0x00060041,0x00000014,0x0000001c,0x00000011,0x00000013,
+	0x0000001b,0x0004003d,0x00000006,0x0000001d,0x0000001c,0x00060041,0x00000014,0x0000001f,
+	0x00000011,0x00000013,0x0000001e,0x0004003d,0x00000006,0x00000020,0x0000001f,0x00060041,
+	0x00000014,0x00000022,0x00000011,0x00000013,0x00000021,0x0004003d,0x00000006,0x00000023,
+	0x00000022,0x00060041,0x00000014,0x00000025,0x00000011,0x00000013,0x00000024,0x0004003d,
+	0x00000006,0x00000026,0x00000025,0x00060050,0x00000007,0x00000028,0x00000016,0x00000019,
+	0x0000001a,0x00060050,0x00000007,0x00000029,0x0000001d,0x00000020,0x0000001a,0x00060050,
+	0x00000007,0x0000002a,0x00000023,0x00000026,0x00000027,0x00060050,0x00000008,0x0000002b,
+	0x00000028,0x00000029,0x0000002a,0x0003003e,0x0000000a,0x0000002b,0x0004003d,0x00000012,
+	0x00000030,0x0000002f,0x00050080,0x00000012,0x00000031,0x00000030,0x0000001b,0x000500c7,
+	0x00000012,0x00000032,0x00000031,0x00000021,0x0004006f,0x00000006,0x00000033,0x00000032,
+	0x00050085,0x00000006,0x00000035,0x00000033,0x00000034,0x0004003d,0x00000012,0x00000036,
+	0x0000002f,0x000500c7,0x00000012,0x00000037,0x00000036,0x00000021,0x0004006f,0x00000006,
+	0x00000038,0x00000037,0x00050085,0x00000006,0x00000039,0x00000038,0x00000034,0x00050050,
+	0x0000000e,0x0000003a,0x00000035,0x00000039,0x0003003e,0x0000002d,0x0000003a,0x0004003d,
+	0x0000003b,0x0000003e,0x0000003d,0x0007004f,0x0000000e,0x0000003f,0x0000003e,0x0000003e,
+	0x00000000,0x00000001,0x0004003d,0x0000000e,0x00000040,0x0000002d,0x0004003d,0x0000003b,
+	0x00000041,0x0000003d,0x0007004f,0x0000000e,0x00000042,0x00000041,0x00000041,0x00000002,
+	0x00000003,0x00050085,0x0000000e,0x00000043,0x00000040,0x00000042,0x00050081,0x0000000e,
+	0x00000044,0x0000003f,0x00000043,0x0003003e,0x0000002d,0x00000044,0x00050041,0x00000047,
+	0x00000048,0x00000011,0x0000001b,0x0004003d,0x0000000e,0x00000049,0x00000048,0x0004003d,
+	0x0000000e,0x0000004a,0x0000002d,0x00050041,0x00000047,0x0000004b,0x00000011,0x00000021,
+	0x0004003d,0x0000000e,0x0000004c,0x0000004b,0x00050085,0x0000000e,0x0000004d,0x0000004a,
+	0x0000004c,0x00050081,0x0000000e,0x0000004e,0x00000049,0x0000004d,0x0003003e,0x00000046,
+	0x0000004e,0x0004003d,0x00000008,0x00000054,0x0000000a,0x0004003d,0x0000000e,0x00000055,
+	0x0000002d,0x00050051,0x00000006,0x00000056,0x00000055,0x00000000,0x00050051,0x00000006,
+	0x00000057,0x00000055,0x00000001,0x00060050,0x00000007,0x00000058,0x00000056,0x00000057,
+	0x00000027,0x00050091,0x00000007,0x00000059,0x00000054,0x00000058,0x00050051,0x00000006,
+	0x0000005a,0x00000059,0x00000000,0x00050051,0x00000006,0x0000005b,0x00000059,0x00000001,
+	0x00050051,0x00000006,0x0000005c,0x00000059,0x00000002,0x00070050,0x0000003b,0x0000005d,
+	0x0000005a,0x0000005b,0x0000005c,0x00000027,0x00050041,0x0000005e,0x0000005f,0x00000053,
+	0x00000013,0x0003003e,0x0000005f,0x0000005d,0x000100fd,0x00010038
+};
+
+
+/* ===== header: amalgamate-build/render/vulkan/shaders/texture.frag.h ===== */
+	// 1116.6.0
+const uint32_t texture_frag_data[] = {
+	0x07230203,0x00010000,0x0008000b,0x000000f6,0x00000000,0x00020011,0x00000001,0x0006000b,
+	0x00000001,0x4c534c47,0x6474732e,0x3035342e,0x00000000,0x0003000e,0x00000000,0x00000001,
+	0x0007000f,0x00000004,0x00000004,0x6e69616d,0x00000000,0x00000097,0x000000e9,0x00030010,
+	0x00000004,0x00000007,0x00030003,0x00000002,0x000001c2,0x00040005,0x00000004,0x6e69616d,
+	0x00000000,0x00090005,0x0000000a,0x62677273,0x6168635f,0x6c656e6e,0x5f6f745f,0x656e696c,
+	0x66287261,0x00003b31,0x00030005,0x00000009,0x00000078,0x00090005,0x00000010,0x62677273,
+	0x6c6f635f,0x745f726f,0x696c5f6f,0x7261656e,0x33667628,0x0000003b,0x00040005,0x0000000f,
+	0x6f6c6f63,0x00000072,0x00080005,0x00000013,0x635f7170,0x726f6c6f,0x5f6f745f,0x656e696c,
+	0x76287261,0x003b3366,0x00040005,0x00000012,0x6f6c6f63,0x00000072,0x00090005,0x00000016,
+	0x38317462,0x635f3638,0x726f6c6f,0x5f6f745f,0x656e696c,0x76287261,0x003b3366,0x00040005,
+	0x00000015,0x6f6c6f63,0x00000072,0x00040005,0x00000029,0x61726170,0x0000006d,0x00040005,
+	0x0000002f,0x61726170,0x0000006d,0x00040005,0x00000034,0x61726170,0x0000006d,0x00040005,
+	0x0000003c,0x5f766e69,0x0000316d,0x00040005,0x0000003e,0x5f766e69,0x0000326d,0x00030005,
+	0x00000040,0x00003163,0x00030005,0x00000042,0x00003263,0x00030005,0x00000044,0x00003363,
+	0x00030005,0x00000046,0x006d756e,0x00040005,0x00000051,0x6f6e6564,0x0000006d,0x00040005,
+	0x00000063,0x6e696d4c,0x00000000,0x00040005,0x00000065,0x78616d4c,0x00000000,0x00030005,
+	0x00000067,0x0000626c,0x00030005,0x0000006b,0x0000776c,0x00030005,0x0000006e,0x00000061,
+	0x00030005,0x00000073,0x00000062,0x00030005,0x00000079,0x0000004c,0x00050005,0x0000008f,
+	0x635f6e69,0x726f6c6f,0x00000000,0x00030005,0x00000093,0x00786574,0x00030005,0x00000097,
+	0x00007675,0x00040005,0x0000009a,0x68706c61,0x00000061,0x00030005,0x000000a2,0x00626772,
+	0x00070005,0x000000ab,0x54584554,0x5f455255,0x4e415254,0x524f4653,0x0000004d,0x00040005,
+	0x000000b6,0x61726170,0x0000006d,0x00040005,0x000000be,0x61726170,0x0000006d,0x00040005,
+	0x000000cf,0x61726170,0x0000006d,0x00030005,0x000000d3,0x004f4255,0x00050006,0x000000d3,
+	0x00000000,0x7274616d,0x00007869,0x00050006,0x000000d3,0x00000001,0x68706c61,0x00000061,
+	0x00090006,0x000000d3,0x00000002,0x696d756c,0x636e616e,0x756d5f65,0x7069746c,0x7265696c,
+	0x00000000,0x00040005,0x000000d5,0x61746164,0x00000000,0x00050005,0x000000e9,0x5f74756f,
+	0x6f6c6f63,0x00000072,0x00040047,0x00000093,0x00000021,0x00000000,0x00040047,0x00000093,
+	0x00000022,0x00000000,0x00040047,0x00000097,0x0000001e,0x00000000,0x00040047,0x000000ab,
+	0x00000001,0x00000000,0x00030047,0x000000d3,0x00000002,0x00040048,0x000000d3,0x00000000,
+	0x00000004,0x00050048,0x000000d3,0x00000000,0x00000007,0x00000010,0x00050048,0x000000d3,
+	0x00000000,0x00000023,0x00000030,0x00050048,0x000000d3,0x00000001,0x00000023,0x00000070,
+	0x00050048,0x000000d3,0x00000002,0x00000023,0x00000074,0x00040047,0x000000e9,0x0000001e,
+	0x00000000,0x00020013,0x00000002,0x00030021,0x00000003,0x00000002,0x00030016,0x00000006,
+	0x00000020,0x00040020,0x00000007,0x00000007,0x00000006,0x00040021,0x00000008,0x00000006,
+	0x00000007,0x00040017,0x0000000c,0x00000006,0x00000003,0x00040020,0x0000000d,0x00000007,
+	0x0000000c,0x00040021,0x0000000e,0x0000000c,0x0000000d,0x0004002b,0x00000006,0x00000019,
+	0x414eb852,0x0004002b,0x00000006,0x0000001c,0x3d6147ae,0x0004002b,0x00000006,0x0000001e,
+	0x3f870a3d,0x0004002b,0x00000006,0x00000020,0x4019999a,0x0004002b,0x00000006,0x00000023,
+	0x3d25aee6,0x00020014,0x00000024,0x00040015,0x0000002a,0x00000020,0x00000000,0x0004002b,
+	0x0000002a,0x0000002b,0x00000000,0x0004002b,0x0000002a,0x00000030,0x00000001,0x0004002b,
+	0x0000002a,0x00000035,0x00000002,0x0004002b,0x00000006,0x0000003d,0x40c8e06b,0x0004002b,
+	0x00000006,0x0000003f,0x3c4fcdac,0x0004002b,0x00000006,0x00000041,0x3f560000,0x0004002b,
+	0x00000006,0x00000043,0x4196d000,0x0004002b,0x00000006,0x00000045,0x41958000,0x0004002b,
+	0x00000006,0x0000004e,0x00000000,0x0004002b,0x00000006,0x00000064,0x3c23d70a,0x0004002b,
+	0x00000006,0x00000066,0x42c80000,0x0004002b,0x00000006,0x00000069,0x3ed55555,0x0006002c,
+	0x0000000c,0x0000007f,0x00000020,0x00000020,0x00000020,0x00040017,0x0000008d,0x00000006,
+	0x00000004,0x00040020,0x0000008e,0x00000007,0x0000008d,0x00090019,0x00000090,0x00000006,
+	0x00000001,0x00000000,0x00000000,0x00000000,0x00000001,0x00000000,0x0003001b,0x00000091,
+	0x00000090,0x00040020,0x00000092,0x00000000,0x00000091,0x0004003b,0x00000092,0x00000093,
+	0x00000000,0x00040017,0x00000095,0x00000006,0x00000002,0x00040020,0x00000096,0x00000001,
+	0x00000095,0x0004003b,0x00000096,0x00000097,0x00000001,0x0004002b,0x0000002a,0x0000009b,
+	0x00000003,0x0006002c,0x0000000c,0x000000a3,0x0000004e,0x0000004e,0x0000004e,0x00040015,
+	0x000000aa,0x00000020,0x00000001,0x00040032,0x000000aa,0x000000ab,0x00000000,0x0004002b,
+	0x000000aa,0x000000ac,0x00000000,0x00060034,0x00000024,0x000000ad,0x000000ab,0x000000ab,
+	0x000000ac,0x0004002b,0x000000aa,0x000000b2,0x00000001,0x00060034,0x00000024,0x000000b3,
+	0x000000aa,0x000000ab,0x000000b2,0x0004002b,0x000000aa,0x000000ba,0x00000002,0x00060034,
+	0x00000024,0x000000bb,0x000000aa,0x000000ab,0x000000ba,0x0004002b,0x000000aa,0x000000c2,
+	0x00000003,0x00060034,0x00000024,0x000000c3,0x000000aa,0x000000ab,0x000000c2,0x0004002b,
+	0x00000006,0x000000c7,0x400ccccd,0x0006002c,0x0000000c,0x000000c8,0x000000c7,0x000000c7,
+	0x000000c7,0x0004002b,0x000000aa,0x000000cb,0x00000004,0x00060034,0x00000024,0x000000cc,
+	0x000000aa,0x000000ab,0x000000cb,0x00040018,0x000000d2,0x0000008d,0x00000004,0x0005001e,
+	0x000000d3,0x000000d2,0x00000006,0x00000006,0x00040020,0x000000d4,0x00000009,0x000000d3,
+	0x0004003b,0x000000d4,0x000000d5,0x00000009,0x00040020,0x000000d6,0x00000009,0x00000006,
+	0x00040020,0x000000db,0x00000009,0x000000d2,0x00040018,0x000000de,0x0000000c,0x00000003,
+	0x00040020,0x000000e8,0x00000003,0x0000008d,0x0004003b,0x000000e8,0x000000e9,0x00000003,
+	0x00050036,0x00000002,0x00000004,0x00000000,0x00000003,0x000200f8,0x00000005,0x0004003b,
+	0x0000008e,0x0000008f,0x00000007,0x0004003b,0x00000007,0x0000009a,0x00000007,0x0004003b,
+	0x0000000d,0x000000a2,0x00000007,0x0004003b,0x0000000d,0x000000b6,0x00000007,0x0004003b,
+	0x0000000d,0x000000be,0x00000007,0x0004003b,0x0000000d,0x000000cf,0x00000007,0x0004003d,
+	0x00000091,0x00000094,0x00000093,0x0004003d,0x00000095,0x00000098,0x00000097,0x00070058,
+	0x0000008d,0x00000099,0x00000094,0x00000098,0x00000002,0x0000004e,0x0003003e,0x0000008f,
+	0x00000099,0x00050041,0x00000007,0x0000009c,0x0000008f,0x0000009b,0x0004003d,0x00000006,
+	0x0000009d,0x0000009c,0x0003003e,0x0000009a,0x0000009d,0x0004003d,0x00000006,0x0000009e,
+	0x0000009a,0x000500b4,0x00000024,0x0000009f,0x0000009e,0x0000004e,0x000300f7,0x000000a1,
+	0x00000000,0x000400fa,0x0000009f,0x000000a0,0x000000a4,0x000200f8,0x000000a0,0x0003003e,
+	0x000000a2,0x000000a3,0x000200f9,0x000000a1,0x000200f8,0x000000a4,0x0004003d,0x0000008d,
+	0x000000a5,0x0000008f,0x0008004f,0x0000000c,0x000000a6,0x000000a5,0x000000a5,0x00000000,
+	0x00000001,0x00000002,0x0004003d,0x00000006,0x000000a7,0x0000009a,0x00060050,0x0000000c,
+	0x000000a8,0x000000a7,0x000000a7,0x000000a7,0x00050088,0x0000000c,0x000000a9,0x000000a6,
+	0x000000a8,0x0003003e,0x000000a2,0x000000a9,0x000200f9,0x000000a1,0x000200f8,0x000000a1,
+	0x000300f7,0x000000af,0x00000000,0x000400fa,0x000000ad,0x000000ae,0x000000af,0x000200f8,
+	0x000000ae,0x0004003d,0x0000000c,0x000000b0,0x000000a2,0x0007000c,0x0000000c,0x000000b1,
+	0x00000001,0x00000028,0x000000b0,0x000000a3,0x0003003e,0x000000a2,0x000000b1,0x000200f9,
+	0x000000af,0x000200f8,0x000000af,0x000300f7,0x000000b5,0x00000000,0x000400fa,0x000000b3,
+	0x000000b4,0x000000b9,0x000200f8,0x000000b4,0x0004003d,0x0000000c,0x000000b7,0x000000a2,
+	0x0003003e,0x000000b6,0x000000b7,0x00050039,0x0000000c,0x000000b8,0x00000010,0x000000b6,
+	0x0003003e,0x000000a2,0x000000b8,0x000200f9,0x000000b5,0x000200f8,0x000000b9,0x000300f7,
+	0x000000bd,0x00000000,0x000400fa,0x000000bb,0x000000bc,0x000000c1,0x000200f8,0x000000bc,
+	0x0004003d,0x0000000c,0x000000bf,0x000000a2,0x0003003e,0x000000be,0x000000bf,0x00050039,
+	0x0000000c,0x000000c0,0x00000013,0x000000be,0x0003003e,0x000000a2,0x000000c0,0x000200f9,
+	0x000000bd,0x000200f8,0x000000c1,0x000300f7,0x000000c5,0x00000000,0x000400fa,0x000000c3,
+	0x000000c4,0x000000ca,0x000200f8,0x000000c4,0x0004003d,0x0000000c,0x000000c6,0x000000a2,
+	0x0007000c,0x0000000c,0x000000c9,0x00000001,0x0000001a,0x000000c6,0x000000c8,0x0003003e,
+	0x000000a2,0x000000c9,0x000200f9,0x000000c5,0x000200f8,0x000000ca,0x000300f7,0x000000ce,
+	0x00000000,0x000400fa,0x000000cc,0x000000cd,0x000000ce,0x000200f8,0x000000cd,0x0004003d,
+	0x0000000c,0x000000d0,0x000000a2,0x0003003e,0x000000cf,0x000000d0,0x00050039,0x0000000c,
+	0x000000d1,0x00000016,0x000000cf,0x0003003e,0x000000a2,0x000000d1,0x000200f9,0x000000ce,
+	0x000200f8,0x000000ce,0x000200f9,0x000000c5,0x000200f8,0x000000c5,0x000200f9,0x000000bd,
+	0x000200f8,0x000000bd,0x000200f9,0x000000b5,0x000200f8,0x000000b5,0x00050041,0x000000d6,
+	0x000000d7,0x000000d5,0x000000ba,0x0004003d,0x00000006,0x000000d8,0x000000d7,0x0004003d,
+	0x0000000c,0x000000d9,0x000000a2,0x0005008e,0x0000000c,0x000000da,0x000000d9,0x000000d8,
+	0x0003003e,0x000000a2,0x000000da,0x00050041,0x000000db,0x000000dc,0x000000d5,0x000000ac,
+	0x0004003d,0x000000d2,0x000000dd,0x000000dc,0x00050051,0x0000008d,0x000000df,0x000000dd,
+	0x00000000,0x0008004f,0x0000000c,0x000000e0,0x000000df,0x000000df,0x00000000,0x00000001,
+	0x00000002,0x00050051,0x0000008d,0x000000e1,0x000000dd,0x00000001,0x0008004f,0x0000000c,
+	0x000000e2,0x000000e1,0x000000e1,0x00000000,0x00000001,0x00000002,0x00050051,0x0000008d,
+	0x000000e3,0x000000dd,0x00000002,0x0008004f,0x0000000c,0x000000e4,0x000000e3,0x000000e3,
+	0x00000000,0x00000001,0x00000002,0x00060050,0x000000de,0x000000e5,0x000000e0,0x000000e2,
+	0x000000e4,0x0004003d,0x0000000c,0x000000e6,0x000000a2,0x00050091,0x0000000c,0x000000e7,
+	0x000000e5,0x000000e6,0x0003003e,0x000000a2,0x000000e7,0x0004003d,0x0000000c,0x000000ea,
+	0x000000a2,0x0004003d,0x00000006,0x000000eb,0x0000009a,0x0005008e,0x0000000c,0x000000ec,
+	0x000000ea,0x000000eb,0x0004003d,0x00000006,0x000000ed,0x0000009a,0x00050051,0x00000006,
+	0x000000ee,0x000000ec,0x00000000,0x00050051,0x00000006,0x000000ef,0x000000ec,0x00000001,
+	0x00050051,0x00000006,0x000000f0,0x000000ec,0x00000002,0x00070050,0x0000008d,0x000000f1,
+	0x000000ee,0x000000ef,0x000000f0,0x000000ed,0x0003003e,0x000000e9,0x000000f1,0x00050041,
+	0x000000d6,0x000000f2,0x000000d5,0x000000b2,0x0004003d,0x00000006,0x000000f3,0x000000f2,
+	0x0004003d,0x0000008d,0x000000f4,0x000000e9,0x0005008e,0x0000008d,0x000000f5,0x000000f4,
+	0x000000f3,0x0003003e,0x000000e9,0x000000f5,0x000100fd,0x00010038,0x00050036,0x00000006,
+	0x0000000a,0x00000000,0x00000008,0x00030037,0x00000007,0x00000009,0x000200f8,0x0000000b,
+	0x0004003d,0x00000006,0x00000018,0x00000009,0x00050088,0x00000006,0x0000001a,0x00000018,
+	0x00000019,0x0004003d,0x00000006,0x0000001b,0x00000009,0x00050081,0x00000006,0x0000001d,
+	0x0000001b,0x0000001c,0x00050088,0x00000006,0x0000001f,0x0000001d,0x0000001e,0x0007000c,
+	0x00000006,0x00000021,0x00000001,0x0000001a,0x0000001f,0x00000020,0x0004003d,0x00000006,
+	0x00000022,0x00000009,0x000500ba,0x00000024,0x00000025,0x00000022,0x00000023,0x000600a9,
+	0x00000006,0x00000026,0x00000025,0x00000021,0x0000001a,0x000200fe,0x00000026,0x00010038,
+	0x00050036,0x0000000c,0x00000010,0x00000000,0x0000000e,0x00030037,0x0000000d,0x0000000f,
+	0x000200f8,0x00000011,0x0004003b,0x00000007,0x00000029,0x00000007,0x0004003b,0x00000007,
+	0x0000002f,0x00000007,0x0004003b,0x00000007,0x00000034,0x00000007,0x00050041,0x00000007,
+	0x0000002c,0x0000000f,0x0000002b,0x0004003d,0x00000006,0x0000002d,0x0000002c,0x0003003e,
+	0x00000029,0x0000002d,0x00050039,0x00000006,0x0000002e,0x0000000a,0x00000029,0x00050041,
+	0x00000007,0x00000031,0x0000000f,0x00000030,0x0004003d,0x00000006,0x00000032,0x00000031,
+	0x0003003e,0x0000002f,0x00000032,0x00050039,0x00000006,0x00000033,0x0000000a,0x0000002f,
+	0x00050041,0x00000007,0x00000036,0x0000000f,0x00000035,0x0004003d,0x00000006,0x00000037,
+	0x00000036,0x0003003e,0x00000034,0x00000037,0x00050039,0x00000006,0x00000038,0x0000000a,
+	0x00000034,0x00060050,0x0000000c,0x00000039,0x0000002e,0x00000033,0x00000038,0x000200fe,
+	0x00000039,0x00010038,0x00050036,0x0000000c,0x00000013,0x00000000,0x0000000e,0x00030037,
+	0x0000000d,0x00000012,0x000200f8,0x00000014,0x0004003b,0x00000007,0x0000003c,0x00000007,
+	0x0004003b,0x00000007,0x0000003e,0x00000007,0x0004003b,0x00000007,0x00000040,0x00000007,
+	0x0004003b,0x00000007,0x00000042,0x00000007,0x0004003b,0x00000007,0x00000044,0x00000007,
+	0x0004003b,0x0000000d,0x00000046,0x00000007,0x0004003b,0x0000000d,0x00000051,0x00000007,
+	0x0003003e,0x0000003c,0x0000003d,0x0003003e,0x0000003e,0x0000003f,0x0003003e,0x00000040,
+	0x00000041,0x0003003e,0x00000042,0x00000043,0x0003003e,0x00000044,0x00000045,0x0004003d,
+	0x0000000c,0x00000047,0x00000012,0x0004003d,0x00000006,0x00000048,0x0000003e,0x00060050,
+	0x0000000c,0x00000049,0x00000048,0x00000048,0x00000048,0x0007000c,0x0000000c,0x0000004a,
+	0x00000001,0x0000001a,0x00000047,0x00000049,0x0004003d,0x00000006,0x0000004b,0x00000040,
+	0x00060050,0x0000000c,0x0000004c,0x0000004b,0x0000004b,0x0000004b,0x00050083,0x0000000c,
+	0x0000004d,0x0000004a,0x0000004c,0x00060050,0x0000000c,0x0000004f,0x0000004e,0x0000004e,
+	0x0000004e,0x0007000c,0x0000000c,0x00000050,0x00000001,0x00000028,0x0000004d,0x0000004f,
+	0x0003003e,0x00000046,0x00000050,0x0004003d,0x00000006,0x00000052,0x00000042,0x0004003d,
+	0x00000006,0x00000053,0x00000044,0x0004003d,0x0000000c,0x00000054,0x00000012,0x0004003d,
+	0x00000006,0x00000055,0x0000003e,0x00060050,0x0000000c,0x00000056,0x00000055,0x00000055,
+	0x00000055,0x0007000c,0x0000000c,0x00000057,0x00000001,0x0000001a,0x00000054,0x00000056,
+	0x0005008e,0x0000000c,0x00000058,0x00000057,0x00000053,0x00060050,0x0000000c,0x00000059,
+	0x00000052,0x00000052,0x00000052,0x00050083,0x0000000c,0x0000005a,0x00000059,0x00000058,
+	0x0003003e,0x00000051,0x0000005a,0x0004003d,0x0000000c,0x0000005b,0x00000046,0x0004003d,
+	0x0000000c,0x0000005c,0x00000051,0x00050088,0x0000000c,0x0000005d,0x0000005b,0x0000005c,
+	0x0004003d,0x00000006,0x0000005e,0x0000003c,0x00060050,0x0000000c,0x0000005f,0x0000005e,
+	0x0000005e,0x0000005e,0x0007000c,0x0000000c,0x00000060,0x00000001,0x0000001a,0x0000005d,
+	0x0000005f,0x000200fe,0x00000060,0x00010038,0x00050036,0x0000000c,0x00000016,0x00000000,
+	0x0000000e,0x00030037,0x0000000d,0x00000015,0x000200f8,0x00000017,0x0004003b,0x00000007,
+	0x00000063,0x00000007,0x0004003b,0x00000007,0x00000065,0x00000007,0x0004003b,0x00000007,
+	0x00000067,0x00000007,0x0004003b,0x00000007,0x0000006b,0x00000007,0x0004003b,0x00000007,
+	0x0000006e,0x00000007,0x0004003b,0x00000007,0x00000073,0x00000007,0x0004003b,0x0000000d,
+	0x00000079,0x00000007,0x0003003e,0x00000063,0x00000064,0x0003003e,0x00000065,0x00000066,
+	0x0004003d,0x00000006,0x00000068,0x00000063,0x0007000c,0x00000006,0x0000006a,0x00000001,
+	0x0000001a,0x00000068,0x00000069,0x0003003e,0x00000067,0x0000006a,0x0004003d,0x00000006,
+	0x0000006c,0x00000065,0x0007000c,0x00000006,0x0000006d,0x00000001,0x0000001a,0x0000006c,
+	0x00000069,0x0003003e,0x0000006b,0x0000006d,0x0004003d,0x00000006,0x0000006f,0x0000006b,
+	0x0004003d,0x00000006,0x00000070,0x00000067,0x00050083,0x00000006,0x00000071,0x0000006f,
+	0x00000070,0x0007000c,0x00000006,0x00000072,0x00000001,0x0000001a,0x00000071,0x00000020,
+	0x0003003e,0x0000006e,0x00000072,0x0004003d,0x00000006,0x00000074,0x00000067,0x0004003d,
+	0x00000006,0x00000075,0x0000006b,0x0004003d,0x00000006,0x00000076,0x00000067,0x00050083,
+	0x00000006,0x00000077,0x00000075,0x00000076,0x00050088,0x00000006,0x00000078,0x00000074,
+	0x00000077,0x0003003e,0x00000073,0x00000078,0x0004003d,0x00000006,0x0000007a,0x0000006e,
+	0x0004003d,0x0000000c,0x0000007b,0x00000015,0x0004003d,0x00000006,0x0000007c,0x00000073,
+	0x00060050,0x0000000c,0x0000007d,0x0000007c,0x0000007c,0x0000007c,0x00050081,0x0000000c,
+	0x0000007e,0x0000007b,0x0000007d,0x0007000c,0x0000000c,0x00000080,0x00000001,0x0000001a,
+	0x0000007e,0x0000007f,0x0005008e,0x0000000c,0x00000081,0x00000080,0x0000007a,0x0003003e,
+	0x00000079,0x00000081,0x0004003d,0x0000000c,0x00000082,0x00000079,0x0004003d,0x00000006,
+	0x00000083,0x00000063,0x00060050,0x0000000c,0x00000084,0x00000083,0x00000083,0x00000083,
+	0x00050083,0x0000000c,0x00000085,0x00000082,0x00000084,0x0004003d,0x00000006,0x00000086,
+	0x00000065,0x0004003d,0x00000006,0x00000087,0x00000063,0x00050083,0x00000006,0x00000088,
+	0x00000086,0x00000087,0x00060050,0x0000000c,0x00000089,0x00000088,0x00000088,0x00000088,
+	0x00050088,0x0000000c,0x0000008a,0x00000085,0x00000089,0x000200fe,0x0000008a,0x00010038
+};
+
+
+/* ===== header: amalgamate-build/render/vulkan/shaders/quad.frag.h ===== */
+	// 1116.6.0
+const uint32_t quad_frag_data[] = {
+	0x07230203,0x00010000,0x0008000b,0x00000012,0x00000000,0x00020011,0x00000001,0x0006000b,
+	0x00000001,0x4c534c47,0x6474732e,0x3035342e,0x00000000,0x0003000e,0x00000000,0x00000001,
+	0x0006000f,0x00000004,0x00000004,0x6e69616d,0x00000000,0x00000009,0x00030010,0x00000004,
+	0x00000007,0x00030003,0x00000002,0x000001c2,0x00040005,0x00000004,0x6e69616d,0x00000000,
+	0x00050005,0x00000009,0x5f74756f,0x6f6c6f63,0x00000072,0x00030005,0x0000000a,0x004f4255,
+	0x00050006,0x0000000a,0x00000000,0x6f6c6f63,0x00000072,0x00040005,0x0000000c,0x61746164,
+	0x00000000,0x00040047,0x00000009,0x0000001e,0x00000000,0x00030047,0x0000000a,0x00000002,
+	0x00050048,0x0000000a,0x00000000,0x00000023,0x00000030,0x00020013,0x00000002,0x00030021,
+	0x00000003,0x00000002,0x00030016,0x00000006,0x00000020,0x00040017,0x00000007,0x00000006,
+	0x00000004,0x00040020,0x00000008,0x00000003,0x00000007,0x0004003b,0x00000008,0x00000009,
+	0x00000003,0x0003001e,0x0000000a,0x00000007,0x00040020,0x0000000b,0x00000009,0x0000000a,
+	0x0004003b,0x0000000b,0x0000000c,0x00000009,0x00040015,0x0000000d,0x00000020,0x00000001,
+	0x0004002b,0x0000000d,0x0000000e,0x00000000,0x00040020,0x0000000f,0x00000009,0x00000007,
+	0x00050036,0x00000002,0x00000004,0x00000000,0x00000003,0x000200f8,0x00000005,0x00050041,
+	0x0000000f,0x00000010,0x0000000c,0x0000000e,0x0004003d,0x00000007,0x00000011,0x00000010,
+	0x0003003e,0x00000009,0x00000011,0x000100fd,0x00010038
+};
+
+
+/* ===== header: amalgamate-build/render/vulkan/shaders/output.frag.h ===== */
+	// 1116.6.0
+const uint32_t output_frag_data[] = {
+	0x07230203,0x00010000,0x0008000b,0x000000ff,0x00000000,0x00020011,0x00000001,0x00020011,
+	0x00000028,0x0006000b,0x00000001,0x4c534c47,0x6474732e,0x3035342e,0x00000000,0x0003000e,
+	0x00000000,0x00000001,0x0007000f,0x00000004,0x00000004,0x6e69616d,0x00000000,0x000000f3,
+	0x000000fe,0x00030010,0x00000004,0x00000007,0x00030003,0x00000002,0x000001c2,0x00040005,
+	0x00000004,0x6e69616d,0x00000000,0x00090005,0x0000000a,0x656e696c,0x635f7261,0x6e6e6168,
+	0x745f6c65,0x72735f6f,0x66286267,0x00003b31,0x00030005,0x00000009,0x00000078,0x00090005,
+	0x00000010,0x656e696c,0x635f7261,0x726f6c6f,0x5f6f745f,0x62677273,0x33667628,0x0000003b,
+	0x00040005,0x0000000f,0x6f6c6f63,0x00000072,0x00080005,0x00000013,0x656e696c,0x635f7261,
+	0x726f6c6f,0x5f6f745f,0x76287170,0x003b3366,0x00040005,0x00000012,0x6f6c6f63,0x00000072,
+	0x00090005,0x00000016,0x656e696c,0x635f7261,0x726f6c6f,0x5f6f745f,0x38317462,0x76283638,
+	0x003b3366,0x00040005,0x00000015,0x6f6c6f63,0x00000072,0x00040005,0x00000027,0x61726170,
+	0x0000006d,0x00040005,0x0000002d,0x61726170,0x0000006d,0x00040005,0x00000032,0x61726170,
+	0x0000006d,0x00030005,0x0000003a,0x00003163,0x00030005,0x0000003c,0x00003263,0x00030005,
+	0x0000003e,0x00003363,0x00030005,0x00000040,0x0000006d,0x00030005,0x00000042,0x0000006e,
+	0x00040005,0x00000044,0x5f776f70,0x0000006e,0x00040005,0x0000005e,0x6e696d4c,0x00000000,
+	0x00040005,0x00000060,0x78616d4c,0x00000000,0x00030005,0x00000062,0x0000626c,0x00030005,
+	0x00000065,0x0000776c,0x00030005,0x00000068,0x00000061,0x00030005,0x0000006e,0x00000062,
+	0x00030005,0x00000074,0x0000004c,0x00050005,0x0000008a,0x635f6e69,0x726f6c6f,0x00000000,
+	0x00050005,0x0000008d,0x635f6e69,0x726f6c6f,0x00000000,0x00040005,0x00000094,0x68706c61,
+	0x00000061,0x00030005,0x0000009d,0x00626772,0x00030005,0x000000a5,0x004f4255,0x00050006,
+	0x000000a5,0x00000000,0x7274616d,0x00007869,0x00070006,0x000000a5,0x00000001,0x5f74756c,
+	0x6f5f6433,0x65736666,0x00000074,0x00070006,0x000000a5,0x00000002,0x5f74756c,0x735f6433,
+	0x656c6163,0x00000000,0x00040005,0x000000a7,0x61746164,0x00000000,0x00070005,0x000000b5,
+	0x5054554f,0x545f5455,0x534e4152,0x4d524f46,0x00000000,0x00030005,0x000000bf,0x00736f70,
+	0x00040005,0x000000ce,0x5f74756c,0x00006433,0x00040005,0x000000d7,0x61726170,0x0000006d,
+	0x00040005,0x000000de,0x61726170,0x0000006d,0x00040005,0x000000ef,0x61726170,0x0000006d,
+	0x00050005,0x000000f3,0x5f74756f,0x6f6c6f63,0x00000072,0x00030005,0x000000fe,0x00007675,
+	0x00040047,0x0000008d,0x00000021,0x00000000,0x00040047,0x0000008d,0x00000022,0x00000000,
+	0x00040047,0x0000008d,0x0000002b,0x00000000,0x00030047,0x000000a5,0x00000002,0x00040048,
+	0x000000a5,0x00000000,0x00000004,0x00050048,0x000000a5,0x00000000,0x00000007,0x00000010,
+	0x00050048,0x000000a5,0x00000000,0x00000023,0x00000030,0x00050048,0x000000a5,0x00000001,
+	0x00000023,0x00000070,0x00050048,0x000000a5,0x00000002,0x00000023,0x00000074,0x00040047,
+	0x000000b5,0x00000001,0x00000000,0x00040047,0x000000ce,0x00000021,0x00000000,0x00040047,
+	0x000000ce,0x00000022,0x00000001,0x00040047,0x000000f3,0x0000001e,0x00000000,0x00040047,
+	0x000000fe,0x0000001e,0x00000000,0x00020013,0x00000002,0x00030021,0x00000003,0x00000002,
+	0x00030016,0x00000006,0x00000020,0x00040020,0x00000007,0x00000007,0x00000006,0x00040021,
+	0x00000008,0x00000006,0x00000007,0x00040017,0x0000000c,0x00000006,0x00000003,0x00040020,
+	0x0000000d,0x00000007,0x0000000c,0x00040021,0x0000000e,0x0000000c,0x0000000d,0x0004002b,
+	0x00000006,0x00000019,0x414eb852,0x0004002b,0x00000006,0x0000001b,0x3d25aee6,0x0004002b,
+	0x00000006,0x0000001d,0x3f870a3d,0x0004002b,0x00000006,0x0000001f,0x3ed55555,0x0004002b,
+	0x00000006,0x00000022,0x3d6147ae,0x00040015,0x00000028,0x00000020,0x00000000,0x0004002b,
+	0x00000028,0x00000029,0x00000000,0x0004002b,0x00000028,0x0000002e,0x00000001,0x0004002b,
+	0x00000028,0x00000033,0x00000002,0x0004002b,0x00000006,0x0000003b,0x3f560000,0x0004002b,
+	0x00000006,0x0000003d,0x4196d000,0x0004002b,0x00000006,0x0000003f,0x41958000,0x0004002b,
+	0x00000006,0x00000041,0x429db000,0x0004002b,0x00000006,0x00000043,0x3e232000,0x0004002b,
+	0x00000006,0x00000046,0x00000000,0x0006002c,0x0000000c,0x00000047,0x00000046,0x00000046,
+	0x00000046,0x0004002b,0x00000006,0x00000048,0x3f800000,0x0006002c,0x0000000c,0x00000049,
+	0x00000048,0x00000048,0x00000048,0x0004002b,0x00000006,0x0000005f,0x3c23d70a,0x0004002b,
+	0x00000006,0x00000061,0x42c80000,0x0004002b,0x00000006,0x0000006c,0x4019999a,0x0006002c,
+	0x0000000c,0x00000081,0x0000001f,0x0000001f,0x0000001f,0x00040017,0x00000088,0x00000006,
+	0x00000004,0x00040020,0x00000089,0x00000007,0x00000088,0x00090019,0x0000008b,0x00000006,
+	0x00000006,0x00000000,0x00000000,0x00000000,0x00000002,0x00000000,0x00040020,0x0000008c,
+	0x00000000,0x0000008b,0x0004003b,0x0000008c,0x0000008d,0x00000000,0x00040015,0x0000008f,
+	0x00000020,0x00000001,0x0004002b,0x0000008f,0x00000090,0x00000000,0x00040017,0x00000091,
+	0x0000008f,0x00000002,0x0005002c,0x00000091,0x00000092,0x00000090,0x00000090,0x0004002b,
+	0x00000028,0x00000095,0x00000003,0x00020014,0x00000099,0x00040018,0x000000a4,0x00000088,
+	0x00000004,0x0005001e,0x000000a5,0x000000a4,0x00000006,0x00000006,0x00040020,0x000000a6,
+	0x00000009,0x000000a5,0x0004003b,0x000000a6,0x000000a7,0x00000009,0x00040020,0x000000a8,
+	0x00000009,0x000000a4,0x00040018,0x000000ab,0x0000000c,0x00000003,0x00040032,0x0000008f,
+	0x000000b5,0x00000000,0x00060034,0x00000099,0x000000b6,0x000000ab,0x000000b5,0x00000090,
+	0x0004002b,0x0000008f,0x000000bb,0x00000003,0x00060034,0x00000099,0x000000bc,0x000000aa,
+	0x000000b5,0x000000bb,0x0004002b,0x0000008f,0x000000c0,0x00000001,0x00040020,0x000000c1,
+	0x00000009,0x00000006,0x0004002b,0x0000008f,0x000000c5,0x00000002,0x00090019,0x000000cb,
+	0x00000006,0x00000002,0x00000000,0x00000000,0x00000000,0x00000001,0x00000000,0x0003001b,
+	0x000000cc,0x000000cb,0x00040020,0x000000cd,0x00000000,0x000000cc,0x0004003b,0x000000cd,
+	0x000000ce,0x00000000,0x00060034,0x00000099,0x000000d4,0x000000aa,0x000000b5,0x000000c5,
+	0x00060034,0x00000099,0x000000db,0x000000aa,0x000000b5,0x000000c0,0x0004002b,0x0000008f,
+	0x000000e2,0x00000004,0x00060034,0x00000099,0x000000e3,0x000000aa,0x000000b5,0x000000e2,
+	0x0004002b,0x00000006,0x000000e7,0x3ee8ba2f,0x0006002c,0x0000000c,0x000000e8,0x000000e7,
+	0x000000e7,0x000000e7,0x0004002b,0x0000008f,0x000000eb,0x00000005,0x00060034,0x00000099,
+	0x000000ec,0x000000aa,0x000000b5,0x000000eb,0x00040020,0x000000f2,0x00000003,0x00000088,
+	0x0004003b,0x000000f2,0x000000f3,0x00000003,0x00040017,0x000000fc,0x00000006,0x00000002,
+	0x00040020,0x000000fd,0x00000001,0x000000fc,0x0004003b,0x000000fd,0x000000fe,0x00000001,
+	0x00050036,0x00000002,0x00000004,0x00000000,0x00000003,0x000200f8,0x00000005,0x0004003b,
+	0x00000089,0x0000008a,0x00000007,0x0004003b,0x00000007,0x00000094,0x00000007,0x0004003b,
+	0x0000000d,0x0000009d,0x00000007,0x0004003b,0x0000000d,0x000000bf,0x00000007,0x0004003b,
+	0x0000000d,0x000000d7,0x00000007,0x0004003b,0x0000000d,0x000000de,0x00000007,0x0004003b,
+	0x0000000d,0x000000ef,0x00000007,0x0004003d,0x0000008b,0x0000008e,0x0000008d,0x00050062,
+	0x00000088,0x00000093,0x0000008e,0x00000092,0x0003003e,0x0000008a,0x00000093,0x00050041,
+	0x00000007,0x00000096,0x0000008a,0x00000095,0x0004003d,0x00000006,0x00000097,0x00000096,
+	0x0003003e,0x00000094,0x00000097,0x0004003d,0x00000006,0x00000098,0x00000094,0x000500b4,
+	0x00000099,0x0000009a,0x00000098,0x00000046,0x000300f7,0x0000009c,0x00000000,0x000400fa,
+	0x0000009a,0x0000009b,0x0000009e,0x000200f8,0x0000009b,0x0003003e,0x0000009d,0x00000047,
+	0x000200f9,0x0000009c,0x000200f8,0x0000009e,0x0004003d,0x00000088,0x0000009f,0x0000008a,
+	0x0008004f,0x0000000c,0x000000a0,0x0000009f,0x0000009f,0x00000000,0x00000001,0x00000002,
+	0x0004003d,0x00000006,0x000000a1,0x00000094,0x00060050,0x0000000c,0x000000a2,0x000000a1,
+	0x000000a1,0x000000a1,0x00050088,0x0000000c,0x000000a3,0x000000a0,0x000000a2,0x0003003e,
+	0x0000009d,0x000000a3,0x000200f9,0x0000009c,0x000200f8,0x0000009c,0x00050041,0x000000a8,
+	0x000000a9,0x000000a7,0x00000090,0x0004003d,0x000000a4,0x000000aa,0x000000a9,0x00050051,
+	0x00000088,0x000000ac,0x000000aa,0x00000000,0x0008004f,0x0000000c,0x000000ad,0x000000ac,
+	0x000000ac,0x00000000,0x00000001,0x00000002,0x00050051,0x00000088,0x000000ae,0x000000aa,
+	0x00000001,0x0008004f,0x0000000c,0x000000af,0x000000ae,0x000000ae,0x00000000,0x00000001,
+	0x00000002,0x00050051,0x00000088,0x000000b0,0x000000aa,0x00000002,0x0008004f,0x0000000c,
+	0x000000b1,0x000000b0,0x000000b0,0x00000000,0x00000001,0x00000002,0x00060050,0x000000ab,
+	0x000000b2,0x000000ad,0x000000af,0x000000b1,0x0004003d,0x0000000c,0x000000b3,0x0000009d,
+	0x00050091,0x0000000c,0x000000b4,0x000000b2,0x000000b3,0x0003003e,0x0000009d,0x000000b4,
+	0x000300f7,0x000000b8,0x00000000,0x000400fa,0x000000b6,0x000000b7,0x000000b8,0x000200f8,
+	0x000000b7,0x0004003d,0x0000000c,0x000000b9,0x0000009d,0x0007000c,0x0000000c,0x000000ba,
+	0x00000001,0x00000028,0x000000b9,0x00000047,0x0003003e,0x0000009d,0x000000ba,0x000200f9,
+	0x000000b8,0x000200f8,0x000000b8,0x000300f7,0x000000be,0x00000000,0x000400fa,0x000000bc,
+	0x000000bd,0x000000d3,0x000200f8,0x000000bd,0x00050041,0x000000c1,0x000000c2,0x000000a7,
+	0x000000c0,0x0004003d,0x00000006,0x000000c3,0x000000c2,0x0004003d,0x0000000c,0x000000c4,
+	0x0000009d,0x00050041,0x000000c1,0x000000c6,0x000000a7,0x000000c5,0x0004003d,0x00000006,
+	0x000000c7,0x000000c6,0x0005008e,0x0000000c,0x000000c8,0x000000c4,0x000000c7,0x00060050,
+	0x0000000c,0x000000c9,0x000000c3,0x000000c3,0x000000c3,0x00050081,0x0000000c,0x000000ca,
+	0x000000c9,0x000000c8,0x0003003e,0x000000bf,0x000000ca,0x0004003d,0x000000cc,0x000000cf,
+	0x000000ce,0x0004003d,0x0000000c,0x000000d0,0x000000bf,0x00050057,0x00000088,0x000000d1,
+	0x000000cf,0x000000d0,0x0008004f,0x0000000c,0x000000d2,0x000000d1,0x000000d1,0x00000000,
+	0x00000001,0x00000002,0x0003003e,0x0000009d,0x000000d2,0x000200f9,0x000000be,0x000200f8,
+	0x000000d3,0x000300f7,0x000000d6,0x00000000,0x000400fa,0x000000d4,0x000000d5,0x000000da,
+	0x000200f8,0x000000d5,0x0004003d,0x0000000c,0x000000d8,0x0000009d,0x0003003e,0x000000d7,
+	0x000000d8,0x00050039,0x0000000c,0x000000d9,0x00000013,0x000000d7,0x0003003e,0x0000009d,
+	0x000000d9,0x000200f9,0x000000d6,0x000200f8,0x000000da,0x000300f7,0x000000dd,0x00000000,
+	0x000400fa,0x000000db,0x000000dc,0x000000e1,0x000200f8,0x000000dc,0x0004003d,0x0000000c,
+	0x000000df,0x0000009d,0x0003003e,0x000000de,0x000000df,0x00050039,0x0000000c,0x000000e0,
+	0x00000010,0x000000de,0x0003003e,0x0000009d,0x000000e0,0x000200f9,0x000000dd,0x000200f8,
+	0x000000e1,0x000300f7,0x000000e5,0x00000000,0x000400fa,0x000000e3,0x000000e4,0x000000ea,
+	0x000200f8,0x000000e4,0x0004003d,0x0000000c,0x000000e6,0x0000009d,0x0007000c,0x0000000c,
+	0x000000e9,0x00000001,0x0000001a,0x000000e6,0x000000e8,0x0003003e,0x0000009d,0x000000e9,
+	0x000200f9,0x000000e5,0x000200f8,0x000000ea,0x000300f7,0x000000ee,0x00000000,0x000400fa,
+	0x000000ec,0x000000ed,0x000000ee,0x000200f8,0x000000ed,0x0004003d,0x0000000c,0x000000f0,
+	0x0000009d,0x0003003e,0x000000ef,0x000000f0,0x00050039,0x0000000c,0x000000f1,0x00000016,
+	0x000000ef,0x0003003e,0x0000009d,0x000000f1,0x000200f9,0x000000ee,0x000200f8,0x000000ee,
+	0x000200f9,0x000000e5,0x000200f8,0x000000e5,0x000200f9,0x000000dd,0x000200f8,0x000000dd,
+	0x000200f9,0x000000d6,0x000200f8,0x000000d6,0x000200f9,0x000000be,0x000200f8,0x000000be,
+	0x0004003d,0x0000000c,0x000000f4,0x0000009d,0x0004003d,0x00000006,0x000000f5,0x00000094,
+	0x0005008e,0x0000000c,0x000000f6,0x000000f4,0x000000f5,0x0004003d,0x00000006,0x000000f7,
+	0x00000094,0x00050051,0x00000006,0x000000f8,0x000000f6,0x00000000,0x00050051,0x00000006,
+	0x000000f9,0x000000f6,0x00000001,0x00050051,0x00000006,0x000000fa,0x000000f6,0x00000002,
+	0x00070050,0x00000088,0x000000fb,0x000000f8,0x000000f9,0x000000fa,0x000000f7,0x0003003e,
+	0x000000f3,0x000000fb,0x000100fd,0x00010038,0x00050036,0x00000006,0x0000000a,0x00000000,
+	0x00000008,0x00030037,0x00000007,0x00000009,0x000200f8,0x0000000b,0x0004003d,0x00000006,
+	0x00000018,0x00000009,0x00050085,0x00000006,0x0000001a,0x00000018,0x00000019,0x0007000c,
+	0x00000006,0x0000001c,0x00000001,0x00000025,0x0000001a,0x0000001b,0x0004003d,0x00000006,
+	0x0000001e,0x00000009,0x0007000c,0x00000006,0x00000020,0x00000001,0x0000001a,0x0000001e,
+	0x0000001f,0x00050085,0x00000006,0x00000021,0x0000001d,0x00000020,0x00050083,0x00000006,
+	0x00000023,0x00000021,0x00000022,0x0007000c,0x00000006,0x00000024,0x00000001,0x00000028,
+	0x0000001c,0x00000023,0x000200fe,0x00000024,0x00010038,0x00050036,0x0000000c,0x00000010,
+	0x00000000,0x0000000e,0x00030037,0x0000000d,0x0000000f,0x000200f8,0x00000011,0x0004003b,
+	0x00000007,0x00000027,0x00000007,0x0004003b,0x00000007,0x0000002d,0x00000007,0x0004003b,
+	0x00000007,0x00000032,0x00000007,0x00050041,0x00000007,0x0000002a,0x0000000f,0x00000029,
+	0x0004003d,0x00000006,0x0000002b,0x0000002a,0x0003003e,0x00000027,0x0000002b,0x00050039,
+	0x00000006,0x0000002c,0x0000000a,0x00000027,0x00050041,0x00000007,0x0000002f,0x0000000f,
+	0x0000002e,0x0004003d,0x00000006,0x00000030,0x0000002f,0x0003003e,0x0000002d,0x00000030,
+	0x00050039,0x00000006,0x00000031,0x0000000a,0x0000002d,0x00050041,0x00000007,0x00000034,
+	0x0000000f,0x00000033,0x0004003d,0x00000006,0x00000035,0x00000034,0x0003003e,0x00000032,
+	0x00000035,0x00050039,0x00000006,0x00000036,0x0000000a,0x00000032,0x00060050,0x0000000c,
+	0x00000037,0x0000002c,0x00000031,0x00000036,0x000200fe,0x00000037,0x00010038,0x00050036,
+	0x0000000c,0x00000013,0x00000000,0x0000000e,0x00030037,0x0000000d,0x00000012,0x000200f8,
+	0x00000014,0x0004003b,0x00000007,0x0000003a,0x00000007,0x0004003b,0x00000007,0x0000003c,
+	0x00000007,0x0004003b,0x00000007,0x0000003e,0x00000007,0x0004003b,0x00000007,0x00000040,
+	0x00000007,0x0004003b,0x00000007,0x00000042,0x00000007,0x0004003b,0x0000000d,0x00000044,
+	0x00000007,0x0003003e,0x0000003a,0x0000003b,0x0003003e,0x0000003c,0x0000003d,0x0003003e,
+	0x0000003e,0x0000003f,0x0003003e,0x00000040,0x00000041,0x0003003e,0x00000042,0x00000043,
+	0x0004003d,0x0000000c,0x00000045,0x00000012,0x0008000c,0x0000000c,0x0000004a,0x00000001,
+	0x0000002b,0x00000045,0x00000047,0x00000049,0x0004003d,0x00000006,0x0000004b,0x00000042,
+	0x00060050,0x0000000c,0x0000004c,0x0000004b,0x0000004b,0x0000004b,0x0007000c,0x0000000c,
+	0x0000004d,0x00000001,0x0000001a,0x0000004a,0x0000004c,0x0003003e,0x00000044,0x0000004d,
+	0x0004003d,0x00000006,0x0000004e,0x0000003a,0x00060050,0x0000000c,0x0000004f,0x0000004e,
+	0x0000004e,0x0000004e,0x0004003d,0x00000006,0x00000050,0x0000003c,0x0004003d,0x0000000c,
+	0x00000051,0x00000044,0x0005008e,0x0000000c,0x00000052,0x00000051,0x00000050,0x00050081,
+	0x0000000c,0x00000053,0x0000004f,0x00000052,0x0004003d,0x00000006,0x00000054,0x0000003e,
+	0x0004003d,0x0000000c,0x00000055,0x00000044,0x0005008e,0x0000000c,0x00000056,0x00000055,
+	0x00000054,0x00050081,0x0000000c,0x00000057,0x00000049,0x00000056,0x00050088,0x0000000c,
+	0x00000058,0x00000053,0x00000057,0x0004003d,0x00000006,0x00000059,0x00000040,0x00060050,
+	0x0000000c,0x0000005a,0x00000059,0x00000059,0x00000059,0x0007000c,0x0000000c,0x0000005b,
+	0x00000001,0x0000001a,0x00000058,0x0000005a,0x000200fe,0x0000005b,0x00010038,0x00050036,
+	0x0000000c,0x00000016,0x00000000,0x0000000e,0x00030037,0x0000000d,0x00000015,0x000200f8,
+	0x00000017,0x0004003b,0x00000007,0x0000005e,0x00000007,0x0004003b,0x00000007,0x00000060,
+	0x00000007,0x0004003b,0x00000007,0x00000062,0x00000007,0x0004003b,0x00000007,0x00000065,
+	0x00000007,0x0004003b,0x00000007,0x00000068,0x00000007,0x0004003b,0x00000007,0x0000006e,
+	0x00000007,0x0004003b,0x0000000d,0x00000074,0x00000007,0x0003003e,0x0000005e,0x0000005f,
+	0x0003003e,0x00000060,0x00000061,0x0004003d,0x00000006,0x00000063,0x0000005e,0x0007000c,
+	0x00000006,0x00000064,0x00000001,0x0000001a,0x00000063,0x0000001f,0x0003003e,0x00000062,
+	0x00000064,0x0004003d,0x00000006,0x00000066,0x00000060,0x0007000c,0x00000006,0x00000067,
+	0x00000001,0x0000001a,0x00000066,0x0000001f,0x0003003e,0x00000065,0x00000067,0x0004003d,
+	0x00000006,0x00000069,0x00000065,0x0004003d,0x00000006,0x0000006a,0x00000062,0x00050083,
+	0x00000006,0x0000006b,0x00000069,0x0000006a,0x0007000c,0x00000006,0x0000006d,0x00000001,
+	0x0000001a,0x0000006b,0x0000006c,0x0003003e,0x00000068,0x0000006d,0x0004003d,0x00000006,
+	0x0000006f,0x00000062,0x0004003d,0x00000006,0x00000070,0x00000065,0x0004003d,0x00000006,
+	0x00000071,0x00000062,0x00050083,0x00000006,0x00000072,0x00000070,0x00000071,0x00050088,
+	0x00000006,0x00000073,0x0000006f,0x00000072,0x0003003e,0x0000006e,0x00000073,0x0004003d,
+	0x0000000c,0x00000075,0x00000015,0x0004003d,0x00000006,0x00000076,0x00000060,0x0004003d,
+	0x00000006,0x00000077,0x0000005e,0x00050083,0x00000006,0x00000078,0x00000076,0x00000077,
+	0x0005008e,0x0000000c,0x00000079,0x00000075,0x00000078,0x0004003d,0x00000006,0x0000007a,
+	0x0000005e,0x00060050,0x0000000c,0x0000007b,0x0000007a,0x0000007a,0x0000007a,0x00050081,
+	0x0000000c,0x0000007c,0x00000079,0x0000007b,0x0003003e,0x00000074,0x0000007c,0x0004003d,
+	0x0000000c,0x0000007d,0x00000074,0x0004003d,0x00000006,0x0000007e,0x00000068,0x00060050,
+	0x0000000c,0x0000007f,0x0000007e,0x0000007e,0x0000007e,0x00050088,0x0000000c,0x00000080,
+	0x0000007d,0x0000007f,0x0007000c,0x0000000c,0x00000082,0x00000001,0x0000001a,0x00000080,
+	0x00000081,0x0004003d,0x00000006,0x00000083,0x0000006e,0x00060050,0x0000000c,0x00000084,
+	0x00000083,0x00000083,0x00000083,0x00050083,0x0000000c,0x00000085,0x00000082,0x00000084,
+	0x000200fe,0x00000085,0x00010038
+};
+
+
+/* ===== header: amalgamate-build/include/wlr/version.h ===== */
+#ifndef WLR_VERSION_H
+#define WLR_VERSION_H
+
+#define WLR_VERSION_STR "0.21.0-dev"
+
+#define WLR_VERSION_MAJOR 0
+#define WLR_VERSION_MINOR 21
+#define WLR_VERSION_MICRO 0
+
+#define WLR_VERSION_NUM ((WLR_VERSION_MAJOR << 16) | (WLR_VERSION_MINOR << 8) | WLR_VERSION_MICRO)
+
+/* For runtime version detection */
+int wlr_version_get_major(void);
+int wlr_version_get_minor(void);
+int wlr_version_get_micro(void);
+
+#endif
+
+
 /* ===== protocol: amalgamate-build/backend/drm/pnpids.c ===== */
 
 #define PNP_ID(a, b, c) ((a & 0x1f) << 10) | ((b & 0x1f) << 5) | (c & 0x1f)
@@ -29117,6 +32020,83 @@ WL_PRIVATE const struct wl_interface xdg_popup_interface = {
 	"xdg_popup", 7,
 	3, WLR_amalgamate_build_protocol_xdg_shell_protocol_c_xdg_popup_requests,
 	3, WLR_amalgamate_build_protocol_xdg_shell_protocol_c_xdg_popup_events,
+};
+
+
+
+/* ===== protocol: amalgamate-build/protocol/xwayland-shell-v1-protocol.c ===== */
+/* Generated by wayland-scanner 1.26.0 */
+
+/*
+ * Copyright © 2022 Joshua Ashton
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a
+ * copy of this software and associated documentation files (the "Software"),
+ * to deal in the Software without restriction, including without limitation
+ * the rights to use, copy, modify, merge, publish, distribute, sublicense,
+ * and/or sell copies of the Software, and to permit persons to whom the
+ * Software is furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice (including the next
+ * paragraph) shall be included in all copies or substantial portions of the
+ * Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL
+ * THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+ * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+ * DEALINGS IN THE SOFTWARE.
+ */
+
+#include <stdbool.h>
+#include <stdlib.h>
+#include <stdint.h>
+#include "wayland-util.h"
+
+#ifndef __has_attribute
+# define __has_attribute(x) 0  /* Compatibility with non-clang compilers. */
+#endif
+
+#if (__has_attribute(visibility) || defined(__GNUC__) && __GNUC__ >= 4)
+#undef WL_PRIVATE
+#define WL_PRIVATE __attribute__ ((visibility("hidden")))
+#else
+#undef WL_PRIVATE
+#define WL_PRIVATE
+#endif
+
+extern const struct wl_interface wl_surface_interface;
+extern const struct wl_interface xwayland_surface_v1_interface;
+
+static const struct wl_interface *WLR_amalgamate_build_protocol_xwayland_shell_v1_protocol_c_xwayland_shell_v1_types[] = {
+	NULL,
+	NULL,
+	&xwayland_surface_v1_interface,
+	&wl_surface_interface,
+};
+
+static const struct wl_message WLR_amalgamate_build_protocol_xwayland_shell_v1_protocol_c_xwayland_shell_v1_requests[] = {
+	{ "destroy", "", WLR_amalgamate_build_protocol_xwayland_shell_v1_protocol_c_xwayland_shell_v1_types + 0 },
+	{ "get_xwayland_surface", "no", WLR_amalgamate_build_protocol_xwayland_shell_v1_protocol_c_xwayland_shell_v1_types + 2 },
+};
+
+WL_PRIVATE const struct wl_interface xwayland_shell_v1_interface = {
+	"xwayland_shell_v1", 1,
+	2, WLR_amalgamate_build_protocol_xwayland_shell_v1_protocol_c_xwayland_shell_v1_requests,
+	0, NULL,
+};
+
+static const struct wl_message WLR_amalgamate_build_protocol_xwayland_shell_v1_protocol_c_xwayland_surface_v1_requests[] = {
+	{ "set_serial", "uu", WLR_amalgamate_build_protocol_xwayland_shell_v1_protocol_c_xwayland_shell_v1_types + 0 },
+	{ "destroy", "", WLR_amalgamate_build_protocol_xwayland_shell_v1_protocol_c_xwayland_shell_v1_types + 0 },
+};
+
+WL_PRIVATE const struct wl_interface xwayland_surface_v1_interface = {
+	"xwayland_surface_v1", 1,
+	2, WLR_amalgamate_build_protocol_xwayland_shell_v1_protocol_c_xwayland_surface_v1_requests,
+	0, NULL,
 };
 
 
@@ -65439,6 +68419,29 @@ size_t env_parse_switch(const char *option, const char **switches) {
 }
 
 
+/* ===== source: util/fd.c ===== */
+#include <fcntl.h>
+
+
+bool set_cloexec(int fd, bool cloexec) {
+	int flags = fcntl(fd, F_GETFD);
+	if (flags == -1) {
+		wlr_log_errno(WLR_ERROR, "fcntl failed");
+		return false;
+	}
+	if (cloexec) {
+		flags = flags | FD_CLOEXEC;
+	} else {
+		flags = flags & ~FD_CLOEXEC;
+	}
+	if (fcntl(fd, F_SETFD, flags) == -1) {
+		wlr_log_errno(WLR_ERROR, "fcntl failed");
+		return false;
+	}
+	return true;
+}
+
+
 /* ===== source: util/global.c ===== */
 #include <stdlib.h>
 
@@ -65788,6 +68791,107 @@ bool memdup(void *out, const void *src, size_t size) {
 	*dst_ptr = dst;
 	return true;
 }
+
+
+/* ===== source: util/rect_union.c ===== */
+#include <limits.h>
+
+static void WLR_util_rect_union_c_box_union(pixman_box32_t *dst, const pixman_box32_t *box) {
+	dst->x1 = dst->x1 < box->x1 ? dst->x1 : box->x1;
+	dst->y1 = dst->y1 < box->y1 ? dst->y1 : box->y1;
+	dst->x2 = dst->x2 > box->x2 ? dst->x2 : box->x2;
+	dst->y2 = dst->y2 > box->y2 ? dst->y2 : box->y2;
+}
+
+static bool WLR_util_rect_union_c_box_empty_or_invalid(const pixman_box32_t *box) {
+	return box->x1 >= box->x2 || box->y1 >= box->y2;
+}
+
+void rect_union_init(struct rect_union *ru) {
+	*ru = (struct rect_union) {
+		.alloc_failure = false,
+		.bounding_box = (pixman_box32_t) {
+			.x1 = INT_MAX,
+			.x2 = INT_MIN,
+			.y1 = INT_MAX,
+			.y2 = INT_MIN,
+		}
+	};
+	pixman_region32_init(&ru->region);
+	wl_array_init(&ru->unsorted);
+};
+
+void rect_union_finish(struct rect_union *ru) {
+	pixman_region32_fini(&ru->region);
+	wl_array_release(&ru->unsorted);
+}
+
+static void WLR_util_rect_union_c_handle_alloc_failure(struct rect_union *ru) {
+	ru->alloc_failure = true;
+	wl_array_release(&ru->unsorted);
+	wl_array_init(&ru->unsorted);
+}
+
+void rect_union_add(struct rect_union *ru, const pixman_box32_t *box) {
+	if (WLR_util_rect_union_c_box_empty_or_invalid(box)) {
+		return;
+	}
+
+	WLR_util_rect_union_c_box_union(&ru->bounding_box, box);
+
+	if (ru->alloc_failure) {
+		return;
+	}
+
+	int nrects = (int)(ru->unsorted.size / sizeof(pixman_box32_t));
+	if (nrects >= 1024) {
+		WLR_util_rect_union_c_handle_alloc_failure(ru);
+		return;
+	}
+
+	pixman_box32_t *entry = wl_array_add(&ru->unsorted, sizeof(*entry));
+	if (entry) {
+		*entry = *box;
+	} else {
+		WLR_util_rect_union_c_handle_alloc_failure(ru);
+	}
+}
+
+const pixman_region32_t *rect_union_evaluate(struct rect_union *ru) {
+	if (ru->alloc_failure) {
+		goto bounding_box;
+	}
+
+	int nrects = (int)(ru->unsorted.size / sizeof(pixman_box32_t));
+	pixman_region32_t reg;
+	bool ok = pixman_region32_init_rects(&reg, ru->unsorted.data, nrects);
+	if (!ok) {
+		WLR_util_rect_union_c_handle_alloc_failure(ru);
+		goto bounding_box;
+	}
+	ok = pixman_region32_union(&reg, &reg, &ru->region);
+	if (!ok) {
+		pixman_region32_fini(&reg);
+		WLR_util_rect_union_c_handle_alloc_failure(ru);
+		goto bounding_box;
+	}
+	pixman_region32_fini(&ru->region);
+	// pixman_region32_t is safe to move
+	ru->region = reg;
+	wl_array_release(&ru->unsorted);
+	wl_array_init(&ru->unsorted);
+
+	return &ru->region;
+bounding_box:
+	pixman_region32_fini(&ru->region);
+	if (WLR_util_rect_union_c_box_empty_or_invalid(&ru->bounding_box)) {
+		pixman_region32_init(&ru->region);
+	} else {
+		pixman_region32_init_with_extents(&ru->region, &ru->bounding_box);
+	}
+	return &ru->region;
+}
+
 
 
 /* ===== source: util/region.c ===== */
@@ -66243,6 +69347,14428 @@ void wlr_output_transform_coords(enum wl_output_transform tr, int *x, int *y) {
 }
 
 
+#if WLR_HAS_XWAYLAND
+/* ===== source: xwayland/selection/dnd.c ===== */
+#include <assert.h>
+#include <fcntl.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <xcb/xfixes.h>
+
+static xcb_atom_t WLR_xwayland_selection_dnd_c_data_device_manager_dnd_action_to_atom(
+		struct wlr_xwm *xwm, enum wl_data_device_manager_dnd_action action) {
+	if (action & WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY) {
+		return xwm->atoms[DND_ACTION_COPY];
+	} else if (action & WL_DATA_DEVICE_MANAGER_DND_ACTION_MOVE) {
+		return xwm->atoms[DND_ACTION_MOVE];
+	} else if (action & WL_DATA_DEVICE_MANAGER_DND_ACTION_ASK) {
+		return xwm->atoms[DND_ACTION_ASK];
+	}
+	return XCB_ATOM_NONE;
+}
+
+static enum wl_data_device_manager_dnd_action
+		WLR_xwayland_selection_dnd_c_data_device_manager_dnd_action_from_atom(struct wlr_xwm *xwm,
+		xcb_atom_t atom) {
+	if (atom == xwm->atoms[DND_ACTION_COPY] ||
+			atom == xwm->atoms[DND_ACTION_PRIVATE]) {
+		return WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY;
+	} else if (atom == xwm->atoms[DND_ACTION_MOVE]) {
+		return WL_DATA_DEVICE_MANAGER_DND_ACTION_MOVE;
+	} else if (atom == xwm->atoms[DND_ACTION_ASK]) {
+		return WL_DATA_DEVICE_MANAGER_DND_ACTION_ASK;
+	}
+	return WL_DATA_DEVICE_MANAGER_DND_ACTION_NONE;
+}
+
+static void WLR_xwayland_selection_dnd_c_xwm_dnd_send_event(struct wlr_xwm *xwm, xcb_atom_t type,
+		xcb_client_message_data_t *data) {
+	struct wlr_xwayland_surface *dest = xwm->drag_focus;
+	assert(dest != NULL);
+
+	xcb_client_message_event_t event = {
+		.response_type = XCB_CLIENT_MESSAGE,
+		.format = 32,
+		.sequence = 0,
+		.window = dest->window_id,
+		.type = type,
+		.data = *data,
+	};
+
+	xwm_send_event_with_size(xwm->xcb_conn,
+		0, // propagate
+		dest->window_id,
+		XCB_EVENT_MASK_NO_EVENT,
+		&event,
+		sizeof(event));
+	xwm_schedule_flush(xwm);
+}
+
+static void WLR_xwayland_selection_dnd_c_xwm_dnd_send_enter(struct wlr_xwm *xwm) {
+	struct wlr_drag *drag = xwm->drag;
+	assert(drag != NULL);
+	struct wl_array *mime_types = &drag->source->mime_types;
+
+	xcb_client_message_data_t data = { 0 };
+	data.data32[0] = xwm->dnd_selection.window;
+	data.data32[1] = XDND_VERSION << 24;
+
+	// If we have 3 MIME types or less, we can send them directly in the
+	// DND_ENTER message
+	size_t n = mime_types->size / sizeof(char *);
+	if (n <= 3) {
+		size_t i = 0;
+		char **mime_type_ptr;
+		wl_array_for_each(mime_type_ptr, mime_types) {
+			char *mime_type = *mime_type_ptr;
+			data.data32[2+i] = xwm_mime_type_to_atom(xwm, mime_type);
+			++i;
+		}
+	} else {
+		// Let the client know that targets are not contained in the message
+		// data and must be retrieved with the DND_TYPE_LIST property
+		data.data32[1] |= 1;
+
+		xcb_atom_t *targets = malloc(n * sizeof(targets[0]));
+		if (targets == NULL) {
+			wlr_log(WLR_ERROR, "Allocation failed");
+			return;
+		}
+
+		size_t i = 0;
+		char **mime_type_ptr;
+		wl_array_for_each(mime_type_ptr, mime_types) {
+			char *mime_type = *mime_type_ptr;
+			targets[i] = xwm_mime_type_to_atom(xwm, mime_type);
+			++i;
+		}
+
+		xcb_change_property(xwm->xcb_conn,
+			XCB_PROP_MODE_REPLACE,
+			xwm->dnd_selection.window,
+			xwm->atoms[DND_TYPE_LIST],
+			XCB_ATOM_ATOM,
+			32, // format
+			n, targets);
+
+		free(targets);
+	}
+
+	WLR_xwayland_selection_dnd_c_xwm_dnd_send_event(xwm, xwm->atoms[DND_ENTER], &data);
+}
+
+static void WLR_xwayland_selection_dnd_c_xwm_dnd_send_position(struct wlr_xwm *xwm, uint32_t time, int16_t x,
+		int16_t y) {
+	struct wlr_drag *drag = xwm->drag;
+	assert(drag != NULL);
+
+	xcb_client_message_data_t data = { 0 };
+	data.data32[0] = xwm->dnd_selection.window;
+	data.data32[2] = (x << 16) | y;
+	data.data32[3] = time;
+	data.data32[4] =
+		WLR_xwayland_selection_dnd_c_data_device_manager_dnd_action_to_atom(xwm, drag->source->actions);
+
+	WLR_xwayland_selection_dnd_c_xwm_dnd_send_event(xwm, xwm->atoms[DND_POSITION], &data);
+}
+
+static void WLR_xwayland_selection_dnd_c_xwm_dnd_send_drop(struct wlr_xwm *xwm, uint32_t time) {
+	struct wlr_drag *drag = xwm->drag;
+	assert(drag != NULL);
+	struct wlr_xwayland_surface *dest = xwm->drag_focus;
+	assert(dest != NULL);
+
+	xcb_client_message_data_t data = { 0 };
+	data.data32[0] = xwm->dnd_selection.window;
+	data.data32[2] = time;
+
+	WLR_xwayland_selection_dnd_c_xwm_dnd_send_event(xwm, xwm->atoms[DND_DROP], &data);
+}
+
+static void WLR_xwayland_selection_dnd_c_xwm_dnd_send_leave(struct wlr_xwm *xwm) {
+	struct wlr_drag *drag = xwm->drag;
+	assert(drag != NULL);
+	struct wlr_xwayland_surface *dest = xwm->drag_focus;
+	assert(dest != NULL);
+
+	xcb_client_message_data_t data = { 0 };
+	data.data32[0] = xwm->dnd_selection.window;
+
+	WLR_xwayland_selection_dnd_c_xwm_dnd_send_event(xwm, xwm->atoms[DND_LEAVE], &data);
+}
+
+/*static void xwm_dnd_send_finished(struct wlr_xwm *xwm) {
+	struct wlr_drag *drag = xwm->drag;
+	assert(drag != NULL);
+	struct wlr_xwayland_surface *dest = xwm->drag_focus;
+	assert(dest != NULL);
+
+	xcb_client_message_data_t data = { 0 };
+	data.data32[0] = xwm->dnd_selection.window;
+	data.data32[1] = drag->source->accepted;
+
+	if (drag->source->accepted) {
+		data.data32[2] = data_device_manager_dnd_action_to_atom(xwm,
+			drag->source->current_dnd_action);
+	}
+
+	xwm_dnd_send_event(xwm, xwm->atoms[DND_FINISHED], &data);
+}*/
+
+int xwm_handle_selection_client_message(struct wlr_xwm *xwm,
+		xcb_client_message_event_t *ev) {
+	if (ev->type == xwm->atoms[DND_STATUS]) {
+		if (xwm->drag == NULL) {
+			wlr_log(WLR_DEBUG, "ignoring XdndStatus client message because "
+				"there's no drag");
+			return 1;
+		}
+
+		xcb_client_message_data_t *data = &ev->data;
+		xcb_window_t target_window = data->data32[0];
+		bool accepted = data->data32[1] & 1;
+		xcb_atom_t action_atom = data->data32[4];
+
+		if (xwm->drag_focus == NULL ||
+				target_window != xwm->drag_focus->window_id) {
+			wlr_log(WLR_DEBUG, "ignoring XdndStatus client message because "
+				"it doesn't match the current drag focus window ID");
+			return 1;
+		}
+
+		enum wl_data_device_manager_dnd_action action =
+			WLR_xwayland_selection_dnd_c_data_device_manager_dnd_action_from_atom(xwm, action_atom);
+
+		struct wlr_drag *drag = xwm->drag;
+		assert(drag != NULL);
+
+		drag->source->accepted = accepted;
+		wlr_data_source_dnd_action(drag->source, action);
+
+		wlr_log(WLR_DEBUG, "DND_STATUS window=%" PRIu32 " accepted=%d action=%d",
+			target_window, accepted, action);
+		return 1;
+	} else if (ev->type == xwm->atoms[DND_FINISHED]) {
+		// This should only happen after the drag has ended, but before the drag
+		// source is destroyed
+		if (xwm->seat == NULL || xwm->seat->drag_source == NULL ||
+				xwm->drag != NULL) {
+			wlr_log(WLR_DEBUG, "ignoring XdndFinished client message because "
+				"there's no finished drag");
+			return 1;
+		}
+
+		struct wlr_data_source *source = xwm->seat->drag_source;
+
+		xcb_client_message_data_t *data = &ev->data;
+		xcb_window_t target_window = data->data32[0];
+		bool performed = data->data32[1] & 1;
+		xcb_atom_t action_atom = data->data32[2];
+
+		if (xwm->drop_focus == NULL ||
+				target_window != xwm->drop_focus->window_id) {
+			wlr_log(WLR_DEBUG, "ignoring XdndFinished client message because "
+				"it doesn't match the finished drop focus window ID");
+			return 1;
+		}
+
+		enum wl_data_device_manager_dnd_action action =
+			WLR_xwayland_selection_dnd_c_data_device_manager_dnd_action_from_atom(xwm, action_atom);
+
+		wlr_data_source_dnd_finish(source);
+		wlr_log(WLR_DEBUG, "DND_FINISH window=%" PRIu32 " performed=%d action=%d",
+			target_window, performed, action);
+		return 1;
+	} else {
+		return 0;
+	}
+}
+
+static void WLR_xwayland_selection_dnd_c_xwm_set_drag_focus(struct wlr_xwm *xwm, struct wlr_xwayland_surface *focus);
+
+static void WLR_xwayland_selection_dnd_c_drag_focus_handle_destroy(struct wl_listener *listener, void *data) {
+	struct wlr_xwm *xwm = wl_container_of(listener, xwm, drag_focus_destroy);
+	WLR_xwayland_selection_dnd_c_xwm_set_drag_focus(xwm, NULL);
+}
+
+static void WLR_xwayland_selection_dnd_c_drop_focus_handle_destroy(struct wl_listener *listener, void *data) {
+	struct wlr_xwm *xwm = wl_container_of(listener, xwm, drop_focus_destroy);
+	wl_list_remove(&xwm->drop_focus_destroy.link);
+	wl_list_init(&xwm->drop_focus_destroy.link);
+	xwm->drop_focus = NULL;
+}
+
+static void WLR_xwayland_selection_dnd_c_xwm_set_drag_focus(struct wlr_xwm *xwm, struct wlr_xwayland_surface *focus) {
+	if (focus == xwm->drag_focus) {
+		return;
+	}
+
+	if (xwm->drag_focus != NULL) {
+		wlr_data_source_dnd_action(xwm->drag->source,
+			WL_DATA_DEVICE_MANAGER_DND_ACTION_NONE);
+		WLR_xwayland_selection_dnd_c_xwm_dnd_send_leave(xwm);
+	}
+
+	wl_list_remove(&xwm->drag_focus_destroy.link);
+	wl_list_init(&xwm->drag_focus_destroy.link);
+
+	xwm->drag_focus = focus;
+
+	if (xwm->drag_focus != NULL) {
+		xwm->drag_focus_destroy.notify = WLR_xwayland_selection_dnd_c_drag_focus_handle_destroy;
+		wl_signal_add(&xwm->drag_focus->events.destroy, &xwm->drag_focus_destroy);
+
+		WLR_xwayland_selection_dnd_c_xwm_dnd_send_enter(xwm);
+	}
+}
+
+static void WLR_xwayland_selection_dnd_c_seat_handle_drag_focus(struct wl_listener *listener, void *data) {
+	struct wlr_xwm *xwm = wl_container_of(listener, xwm, seat_drag_focus);
+	struct wlr_drag *drag = xwm->drag;
+
+	struct wlr_xwayland_surface *focus = NULL;
+	if (drag->focus != NULL) {
+		focus = wlr_xwayland_surface_try_from_wlr_surface(drag->focus);
+	}
+
+	WLR_xwayland_selection_dnd_c_xwm_set_drag_focus(xwm, focus);
+}
+
+static void WLR_xwayland_selection_dnd_c_seat_handle_drag_motion(struct wl_listener *listener, void *data) {
+	struct wlr_xwm *xwm = wl_container_of(listener, xwm, seat_drag_motion);
+	struct wlr_drag_motion_event *event = data;
+	struct wlr_xwayland_surface *surface = xwm->drag_focus;
+
+	if (surface == NULL) {
+		return; // No xwayland surface focused
+	}
+
+	WLR_xwayland_selection_dnd_c_xwm_dnd_send_position(xwm, event->time, surface->x + (int16_t)event->sx,
+		surface->y + (int16_t)event->sy);
+}
+
+static void WLR_xwayland_selection_dnd_c_seat_handle_drag_drop(struct wl_listener *listener, void *data) {
+	struct wlr_xwm *xwm = wl_container_of(listener, xwm, seat_drag_drop);
+	struct wlr_drag_drop_event *event = data;
+
+	if (xwm->drag_focus == NULL) {
+		return; // No xwayland surface focused
+	}
+
+	wlr_log(WLR_DEBUG, "Wayland drag dropped over an Xwayland window");
+
+	xwm->drop_focus = xwm->drag_focus;
+	xwm->drop_focus_destroy.notify = WLR_xwayland_selection_dnd_c_drop_focus_handle_destroy;
+	wl_list_remove(&xwm->drop_focus_destroy.link);
+	wl_signal_add(&xwm->drop_focus->events.destroy, &xwm->drop_focus_destroy);
+
+	WLR_xwayland_selection_dnd_c_xwm_dnd_send_drop(xwm, event->time);
+}
+
+static void WLR_xwayland_selection_dnd_c_seat_handle_drag_destroy(struct wl_listener *listener, void *data) {
+	struct wlr_xwm *xwm = wl_container_of(listener, xwm, seat_drag_destroy);
+
+	// Don't reset drag focus yet because the target will read the drag source
+	// right after
+	if (xwm->drag_focus != NULL && !xwm->drag->source->accepted) {
+		wlr_log(WLR_DEBUG, "Wayland drag cancelled over an Xwayland window");
+		WLR_xwayland_selection_dnd_c_xwm_dnd_send_leave(xwm);
+	}
+
+	wl_list_remove(&xwm->seat_drag_focus.link);
+	wl_list_remove(&xwm->seat_drag_motion.link);
+	wl_list_remove(&xwm->seat_drag_drop.link);
+	wl_list_remove(&xwm->seat_drag_destroy.link);
+	xwm->drag = NULL;
+}
+
+static void WLR_xwayland_selection_dnd_c_seat_handle_drag_source_destroy(struct wl_listener *listener,
+		void *data) {
+	struct wlr_xwm *xwm =
+		wl_container_of(listener, xwm, seat_drag_source_destroy);
+
+	wl_list_remove(&xwm->seat_drag_source_destroy.link);
+	wl_list_init(&xwm->seat_drag_source_destroy.link);
+	wl_list_remove(&xwm->drag_focus_destroy.link);
+	wl_list_init(&xwm->drag_focus_destroy.link);
+	xwm->drag_focus = NULL;
+
+	wl_list_remove(&xwm->drop_focus_destroy.link);
+	wl_list_init(&xwm->drop_focus_destroy.link);
+	xwm->drop_focus = NULL;
+}
+
+void xwm_seat_handle_start_drag(struct wlr_xwm *xwm, struct wlr_drag *drag) {
+	wl_list_remove(&xwm->drag_focus_destroy.link);
+	wl_list_init(&xwm->drag_focus_destroy.link);
+	wl_list_remove(&xwm->drop_focus_destroy.link);
+	wl_list_init(&xwm->drop_focus_destroy.link);
+
+	xwm->drag = drag;
+	xwm->drag_focus = NULL;
+	xwm->drop_focus = NULL;
+
+	if (drag != NULL) {
+		wl_signal_add(&drag->events.focus, &xwm->seat_drag_focus);
+		xwm->seat_drag_focus.notify = WLR_xwayland_selection_dnd_c_seat_handle_drag_focus;
+		wl_signal_add(&drag->events.motion, &xwm->seat_drag_motion);
+		xwm->seat_drag_motion.notify = WLR_xwayland_selection_dnd_c_seat_handle_drag_motion;
+		wl_signal_add(&drag->events.drop, &xwm->seat_drag_drop);
+		xwm->seat_drag_drop.notify = WLR_xwayland_selection_dnd_c_seat_handle_drag_drop;
+		wl_signal_add(&drag->events.destroy, &xwm->seat_drag_destroy);
+		xwm->seat_drag_destroy.notify = WLR_xwayland_selection_dnd_c_seat_handle_drag_destroy;
+
+		wl_signal_add(&drag->source->events.destroy,
+			&xwm->seat_drag_source_destroy);
+		xwm->seat_drag_source_destroy.notify = WLR_xwayland_selection_dnd_c_seat_handle_drag_source_destroy;
+	}
+}
+
+void xwm_seat_unlink_drag_handlers(struct wlr_xwm *xwm) {
+	wl_list_remove(&xwm->seat_drag_source_destroy.link);
+	wl_list_remove(&xwm->drag_focus_destroy.link);
+	wl_list_remove(&xwm->drop_focus_destroy.link);
+
+	if (!xwm->drag) {
+		return;
+	}
+	wl_list_remove(&xwm->seat_drag_focus.link);
+	wl_list_remove(&xwm->seat_drag_motion.link);
+	wl_list_remove(&xwm->seat_drag_drop.link);
+	wl_list_remove(&xwm->seat_drag_destroy.link);
+}
+
+
+#endif /* WLR_HAS_XWAYLAND */
+#if WLR_HAS_XWAYLAND
+/* ===== source: xwayland/selection/incoming.c ===== */
+#include <assert.h>
+#include <fcntl.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <xcb/xfixes.h>
+
+static struct wlr_xwm_selection_transfer *
+WLR_xwayland_selection_incoming_c_xwm_selection_transfer_create_incoming(struct wlr_xwm_selection *selection) {
+	struct wlr_xwm_selection_transfer *transfer = calloc(1, sizeof(*transfer));
+	if (!transfer) {
+		return NULL;
+	}
+
+	xwm_selection_transfer_init(transfer, selection);
+
+	wl_list_insert(&selection->incoming, &transfer->link);
+
+	struct wlr_xwm *xwm = selection->xwm;
+	transfer->incoming_window = xcb_generate_id(xwm->xcb_conn);
+	xcb_create_window(
+		xwm->xcb_conn,
+		XCB_COPY_FROM_PARENT,
+		transfer->incoming_window,
+		xwm->screen->root,
+		0, 0,
+		10, 10,
+		0,
+		XCB_WINDOW_CLASS_INPUT_OUTPUT,
+		xwm->screen->root_visual,
+		XCB_CW_EVENT_MASK, (uint32_t[]){
+			XCB_EVENT_MASK_SUBSTRUCTURE_NOTIFY | XCB_EVENT_MASK_PROPERTY_CHANGE
+		}
+	);
+	xwm_schedule_flush(xwm);
+
+	return transfer;
+}
+
+struct wlr_xwm_selection_transfer *
+xwm_selection_find_incoming_transfer_by_window(
+		struct wlr_xwm_selection *selection, xcb_window_t window) {
+	struct wlr_xwm_selection_transfer *transfer;
+	wl_list_for_each(transfer, &selection->incoming, link) {
+		if (transfer->incoming_window == window) {
+			return transfer;
+		}
+	}
+
+	return NULL;
+}
+
+static bool WLR_xwayland_selection_incoming_c_xwm_selection_transfer_get_incoming_selection_property(
+		struct wlr_xwm_selection_transfer *transfer, bool delete) {
+	struct wlr_xwm *xwm = transfer->selection->xwm;
+
+	xcb_get_property_cookie_t cookie = xcb_get_property(
+		xwm->xcb_conn,
+		delete,
+		transfer->incoming_window,
+		xwm->atoms[WL_SELECTION],
+		XCB_GET_PROPERTY_TYPE_ANY,
+		0, // offset
+		0x1fffffff // length
+	);
+
+	transfer->property_start = 0;
+	transfer->property_reply =
+		xcb_get_property_reply(xwm->xcb_conn, cookie, NULL);
+
+	if (!transfer->property_reply) {
+		wlr_log(WLR_ERROR, "cannot get selection property");
+		return false;
+	}
+
+	return true;
+}
+
+static void WLR_xwayland_selection_incoming_c_xwm_notify_ready_for_next_incr_chunk(
+		struct wlr_xwm_selection_transfer *transfer) {
+	struct wlr_xwm *xwm = transfer->selection->xwm;
+	assert(transfer->incr);
+
+	wlr_log(WLR_DEBUG, "deleting property");
+	xcb_delete_property(xwm->xcb_conn, transfer->incoming_window,
+		xwm->atoms[WL_SELECTION]);
+	xwm_schedule_flush(xwm);
+
+	xwm_selection_transfer_remove_event_source(transfer);
+	xwm_selection_transfer_destroy_property_reply(transfer);
+}
+
+/**
+ * Write the X11 selection to a Wayland client. Returns a nonzero value if the
+ * Wayland client might become writeable again in the future.
+ */
+static int WLR_xwayland_selection_incoming_c_write_selection_property_to_wl_client(int fd, uint32_t mask,
+		void *data) {
+	struct wlr_xwm_selection_transfer *transfer = data;
+
+	const char *property = xcb_get_property_value(transfer->property_reply);
+	int remainder = xcb_get_property_value_length(transfer->property_reply) -
+		transfer->property_start;
+
+	ssize_t len = write(fd, property + transfer->property_start, remainder);
+	if (len == -1) {
+		wlr_log_errno(WLR_ERROR, "write error to target fd %d", fd);
+		xwm_selection_transfer_destroy(transfer);
+		return 0;
+	}
+
+	wlr_log(WLR_DEBUG,
+		"wrote %zd (total %zd, remaining %d) of %d bytes to fd %d",
+		len, transfer->property_start + len, remainder,
+		xcb_get_property_value_length(transfer->property_reply), fd);
+
+	if (len < remainder) {
+		transfer->property_start += len;
+		return 1;
+	} else if (transfer->incr) {
+		WLR_xwayland_selection_incoming_c_xwm_notify_ready_for_next_incr_chunk(transfer);
+	} else {
+		wlr_log(WLR_DEBUG, "transfer complete");
+		xwm_selection_transfer_destroy(transfer);
+	}
+
+	return 0;
+}
+
+static void WLR_xwayland_selection_incoming_c_xwm_write_selection_property_to_wl_client(
+		struct wlr_xwm_selection_transfer *transfer) {
+	if (transfer->incr && transfer->wl_client_fd < 0) {
+		// Wayland client closed its pipe prematurely before the X11 client finished
+		// its incremental transfer. Continue draining the X11 client.
+		WLR_xwayland_selection_incoming_c_xwm_notify_ready_for_next_incr_chunk(transfer);
+		return;
+	}
+
+	bool wl_client_finished_consuming = !WLR_xwayland_selection_incoming_c_write_selection_property_to_wl_client(
+			transfer->wl_client_fd, WL_EVENT_WRITABLE, transfer);
+	if (!wl_client_finished_consuming) {
+		// Wrote out part of the property to the Wayland client, but the client was
+		// unable to accept all of it. Schedule an event to asynchronously complete
+		// the transfer.
+		struct wl_event_loop *loop =
+			wl_display_get_event_loop(transfer->selection->xwm->xwayland->wl_display);
+		transfer->event_source = wl_event_loop_add_fd(loop,
+			transfer->wl_client_fd, WL_EVENT_WRITABLE,
+			WLR_xwayland_selection_incoming_c_write_selection_property_to_wl_client, transfer);
+	}
+}
+
+void xwm_get_incr_chunk(struct wlr_xwm_selection_transfer *transfer) {
+	wlr_log(WLR_DEBUG, "xwm_get_incr_chunk");
+
+	if (transfer->property_reply) {
+		wlr_log(WLR_ERROR, "X11 client offered a new property before we deleted");
+		return;
+	}
+
+	if (!WLR_xwayland_selection_incoming_c_xwm_selection_transfer_get_incoming_selection_property(transfer, false)) {
+		return;
+	}
+
+	if (xcb_get_property_value_length(transfer->property_reply) > 0) {
+		WLR_xwayland_selection_incoming_c_xwm_write_selection_property_to_wl_client(transfer);
+	} else {
+		wlr_log(WLR_DEBUG, "incremental transfer complete");
+		xwm_selection_transfer_destroy(transfer);
+	}
+}
+
+static void WLR_xwayland_selection_incoming_c_xwm_selection_transfer_get_data(
+		struct wlr_xwm_selection_transfer *transfer) {
+	struct wlr_xwm *xwm = transfer->selection->xwm;
+
+	if (!WLR_xwayland_selection_incoming_c_xwm_selection_transfer_get_incoming_selection_property(transfer, true)) {
+		return;
+	}
+
+	if (transfer->property_reply->type == xwm->atoms[INCR]) {
+		transfer->incr = true;
+		xwm_selection_transfer_destroy_property_reply(transfer);
+	} else {
+		// Reply's ownership is transferred to wm, which is responsible for freeing
+		// it.
+		WLR_xwayland_selection_incoming_c_xwm_write_selection_property_to_wl_client(transfer);
+	}
+}
+
+static void WLR_xwayland_selection_incoming_c_source_send(struct wlr_xwm_selection *selection,
+		struct wl_array *mime_types, struct wl_array *mime_types_atoms,
+		const char *requested_mime_type, int fd) {
+	struct wlr_xwm *xwm = selection->xwm;
+
+	xcb_atom_t *atoms = mime_types_atoms->data;
+	bool found = false;
+	xcb_atom_t mime_type_atom;
+	char **mime_type_ptr;
+	size_t i = 0;
+	wl_array_for_each(mime_type_ptr, mime_types) {
+		char *mime_type = *mime_type_ptr;
+		if (strcmp(mime_type, requested_mime_type) == 0) {
+			found = true;
+			mime_type_atom = atoms[i];
+			break;
+		}
+		++i;
+	}
+	if (!found) {
+		wlr_log(WLR_DEBUG, "Cannot send X11 selection to Wayland: "
+			"unsupported MIME type");
+		close(fd);
+		return;
+	}
+
+	struct wlr_xwm_selection_transfer *transfer =
+		WLR_xwayland_selection_incoming_c_xwm_selection_transfer_create_incoming(selection);
+	if (!transfer) {
+		wlr_log(WLR_ERROR, "Cannot create transfer");
+		close(fd);
+		return;
+	}
+
+	xcb_convert_selection(xwm->xcb_conn,
+		transfer->incoming_window,
+		selection->atom,
+		mime_type_atom,
+		xwm->atoms[WL_SELECTION],
+		XCB_TIME_CURRENT_TIME);
+
+	xwm_schedule_flush(xwm);
+
+	fcntl(fd, F_SETFL, O_WRONLY | O_NONBLOCK);
+	transfer->wl_client_fd = fd;
+}
+
+struct x11_data_source {
+	struct wlr_data_source base;
+	struct wlr_xwm_selection *selection;
+	struct wl_array mime_types_atoms;
+};
+
+static const struct wlr_data_source_impl WLR_xwayland_selection_incoming_c_data_source_impl;
+
+bool data_source_is_xwayland(
+		const struct wlr_data_source *wlr_source) {
+	return wlr_source->impl == &WLR_xwayland_selection_incoming_c_data_source_impl;
+}
+
+static struct x11_data_source *WLR_xwayland_selection_incoming_c_data_source_from_wlr_data_source(
+		struct wlr_data_source *wlr_source) {
+	assert(data_source_is_xwayland(wlr_source));
+	struct x11_data_source *source = wl_container_of(wlr_source, source, base);
+	return source;
+}
+
+static void WLR_xwayland_selection_incoming_c_data_source_send(struct wlr_data_source *wlr_source,
+		const char *mime_type, int32_t fd) {
+	struct x11_data_source *source =
+		WLR_xwayland_selection_incoming_c_data_source_from_wlr_data_source(wlr_source);
+	struct wlr_xwm_selection *selection = source->selection;
+
+	WLR_xwayland_selection_incoming_c_source_send(selection, &wlr_source->mime_types, &source->mime_types_atoms,
+		mime_type, fd);
+}
+
+static void WLR_xwayland_selection_incoming_c_data_source_destroy(struct wlr_data_source *wlr_source) {
+	struct x11_data_source *source =
+		WLR_xwayland_selection_incoming_c_data_source_from_wlr_data_source(wlr_source);
+	wl_array_release(&source->mime_types_atoms);
+	free(source);
+}
+
+static const struct wlr_data_source_impl WLR_xwayland_selection_incoming_c_data_source_impl = {
+	.send = WLR_xwayland_selection_incoming_c_data_source_send,
+	.destroy = WLR_xwayland_selection_incoming_c_data_source_destroy,
+};
+
+struct x11_primary_selection_source {
+	struct wlr_primary_selection_source base;
+	struct wlr_xwm_selection *selection;
+	struct wl_array mime_types_atoms;
+};
+
+static const struct wlr_primary_selection_source_impl
+	WLR_xwayland_selection_incoming_c_primary_selection_source_impl;
+
+bool primary_selection_source_is_xwayland(
+		const struct wlr_primary_selection_source *wlr_source) {
+	return wlr_source->impl == &WLR_xwayland_selection_incoming_c_primary_selection_source_impl;
+}
+
+static void WLR_xwayland_selection_incoming_c_primary_selection_source_send(
+		struct wlr_primary_selection_source *wlr_source,
+		const char *mime_type, int fd) {
+	struct x11_primary_selection_source *source = wl_container_of(wlr_source, source, base);
+	struct wlr_xwm_selection *selection = source->selection;
+
+	WLR_xwayland_selection_incoming_c_source_send(selection, &wlr_source->mime_types, &source->mime_types_atoms,
+		mime_type, fd);
+}
+
+static void WLR_xwayland_selection_incoming_c_primary_selection_source_destroy(
+		struct wlr_primary_selection_source *wlr_source) {
+	struct x11_primary_selection_source *source = wl_container_of(wlr_source, source, base);
+	wl_array_release(&source->mime_types_atoms);
+	free(source);
+}
+
+static const struct wlr_primary_selection_source_impl
+		WLR_xwayland_selection_incoming_c_primary_selection_source_impl = {
+	.send = WLR_xwayland_selection_incoming_c_primary_selection_source_send,
+	.destroy = WLR_xwayland_selection_incoming_c_primary_selection_source_destroy,
+};
+
+static bool WLR_xwayland_selection_incoming_c_source_get_targets(struct wlr_xwm_selection *selection,
+		struct wl_array *mime_types, struct wl_array *mime_types_atoms) {
+	struct wlr_xwm *xwm = selection->xwm;
+
+	xcb_get_property_cookie_t cookie = xcb_get_property(xwm->xcb_conn,
+		1, // delete
+		selection->window,
+		xwm->atoms[WL_SELECTION],
+		XCB_GET_PROPERTY_TYPE_ANY,
+		0, // offset
+		4096 // length
+	);
+
+	xcb_get_property_reply_t *reply =
+		xcb_get_property_reply(xwm->xcb_conn, cookie, NULL);
+	if (reply == NULL) {
+		return false;
+	}
+
+	if (reply->type != XCB_ATOM_ATOM) {
+		free(reply);
+		return false;
+	}
+
+	const xcb_atom_t *atoms = xcb_get_property_value(reply);
+	uint32_t atoms_len = xcb_get_property_value_length(reply) / sizeof(atoms[0]);
+	for (uint32_t i = 0; i < atoms_len; i++) {
+		char *mime_type = NULL;
+
+		if (atoms[i] == xwm->atoms[UTF8_STRING]) {
+			mime_type = strdup("text/plain;charset=utf-8");
+		} else if (atoms[i] == xwm->atoms[TEXT]) {
+			mime_type = strdup("text/plain");
+		} else if (atoms[i] != xwm->atoms[TARGETS] &&
+				atoms[i] != xwm->atoms[TIMESTAMP]) {
+			xcb_get_atom_name_cookie_t name_cookie =
+				xcb_get_atom_name(xwm->xcb_conn, atoms[i]);
+			xcb_get_atom_name_reply_t *name_reply =
+				xcb_get_atom_name_reply(xwm->xcb_conn, name_cookie, NULL);
+			if (name_reply == NULL) {
+				continue;
+			}
+			size_t len = xcb_get_atom_name_name_length(name_reply);
+			char *name = xcb_get_atom_name_name(name_reply); // not a C string
+			if (memchr(name, '/', len) != NULL) {
+				mime_type = malloc((len + 1) * sizeof(char));
+				if (mime_type == NULL) {
+					free(name_reply);
+					continue;
+				}
+				memcpy(mime_type, name, len);
+				mime_type[len] = '\0';
+			}
+			free(name_reply);
+		}
+
+		if (mime_type != NULL) {
+			char **mime_type_ptr =
+				wl_array_add(mime_types, sizeof(*mime_type_ptr));
+			if (mime_type_ptr == NULL) {
+				free(mime_type);
+				break;
+			}
+
+			xcb_atom_t *atom_ptr =
+				wl_array_add(mime_types_atoms, sizeof(*atom_ptr));
+			if (atom_ptr == NULL) {
+				mime_types->size -= sizeof(*mime_type_ptr);
+				free(mime_type);
+				break;
+			}
+			*mime_type_ptr = mime_type;
+			*atom_ptr = atoms[i];
+		}
+	}
+
+	free(reply);
+	return true;
+}
+
+static void WLR_xwayland_selection_incoming_c_xwm_selection_get_targets(struct wlr_xwm_selection *selection) {
+	// set the wayland selection to the X11 selection
+	struct wlr_xwm *xwm = selection->xwm;
+
+	if (selection == &xwm->clipboard_selection) {
+		struct x11_data_source *source = calloc(1, sizeof(*source));
+		if (source == NULL) {
+			return;
+		}
+		wlr_data_source_init(&source->base, &WLR_xwayland_selection_incoming_c_data_source_impl);
+
+		source->selection = selection;
+		wl_array_init(&source->mime_types_atoms);
+
+		bool ok = WLR_xwayland_selection_incoming_c_source_get_targets(selection, &source->base.mime_types,
+			&source->mime_types_atoms);
+		if (ok) {
+			wlr_seat_request_set_selection(xwm->seat, NULL, &source->base,
+				wl_display_next_serial(xwm->xwayland->wl_display));
+		} else {
+			wlr_data_source_destroy(&source->base);
+		}
+	} else if (selection == &xwm->primary_selection) {
+		struct x11_primary_selection_source *source = calloc(1, sizeof(*source));
+		if (source == NULL) {
+			return;
+		}
+		wlr_primary_selection_source_init(&source->base,
+			&WLR_xwayland_selection_incoming_c_primary_selection_source_impl);
+
+		source->selection = selection;
+		wl_array_init(&source->mime_types_atoms);
+
+		bool ok = WLR_xwayland_selection_incoming_c_source_get_targets(selection, &source->base.mime_types,
+			&source->mime_types_atoms);
+		if (ok) {
+			wlr_seat_set_primary_selection(xwm->seat, &source->base,
+				wl_display_next_serial(xwm->xwayland->wl_display));
+		} else {
+			wlr_primary_selection_source_destroy(&source->base);
+		}
+	} else if (selection == &xwm->dnd_selection) {
+		// TODO
+	}
+}
+
+void xwm_handle_selection_notify(struct wlr_xwm *xwm,
+		xcb_selection_notify_event_t *event) {
+	wlr_log(WLR_DEBUG, "XCB_SELECTION_NOTIFY (selection=%u, property=%u, target=%u)",
+		event->selection, event->property,
+		event->target);
+
+	struct wlr_xwm_selection *selection =
+		xwm_get_selection(xwm, event->selection);
+	if (selection == NULL) {
+		return;
+	}
+
+	struct wlr_xwm_selection_transfer *transfer =
+		xwm_selection_find_incoming_transfer_by_window(selection, event->requestor);
+
+	if (event->property == XCB_ATOM_NONE) {
+		if (transfer) {
+			wlr_log(WLR_ERROR, "convert selection failed");
+			xwm_selection_transfer_destroy(transfer);
+		}
+	} else if (event->target == xwm->atoms[TARGETS]) {
+		// No xwayland surface focused, deny access to clipboard
+		if (xwm->focus_surface == NULL) {
+			wlr_log(WLR_DEBUG, "denying write access to clipboard: "
+				"no xwayland surface focused");
+			return;
+		}
+
+		// This sets the Wayland clipboard (by calling wlr_seat_set_selection)
+		WLR_xwayland_selection_incoming_c_xwm_selection_get_targets(selection);
+	} else if (transfer) {
+		WLR_xwayland_selection_incoming_c_xwm_selection_transfer_get_data(transfer);
+	}
+}
+
+int xwm_handle_xfixes_selection_notify(struct wlr_xwm *xwm,
+		xcb_xfixes_selection_notify_event_t *event) {
+	wlr_log(WLR_DEBUG, "XCB_XFIXES_SELECTION_NOTIFY (selection=%u, owner=%u)",
+		event->selection, event->owner);
+
+	struct wlr_xwm_selection *selection =
+		xwm_get_selection(xwm, event->selection);
+	if (selection == NULL) {
+		return 0;
+	}
+
+	if (event->owner == XCB_WINDOW_NONE) {
+		if (selection->owner != selection->window) {
+			// A real X client selection went away, not our proxy selection
+			if (selection == &xwm->clipboard_selection) {
+				wlr_seat_request_set_selection(xwm->seat, NULL, NULL,
+					wl_display_next_serial(xwm->xwayland->wl_display));
+			} else if (selection == &xwm->primary_selection) {
+				wlr_seat_request_set_primary_selection(xwm->seat, NULL, NULL,
+					wl_display_next_serial(xwm->xwayland->wl_display));
+			} else if (selection == &xwm->dnd_selection) {
+				// TODO: DND
+			} else {
+				wlr_log(WLR_DEBUG, "X11 selection has been cleared, but cannot "
+					"clear Wayland selection");
+			}
+		}
+
+		selection->owner = XCB_WINDOW_NONE;
+		return 1;
+	}
+
+	if (selection->owner == selection->window &&
+			event->owner != selection->owner) {
+		wlr_log(WLR_DEBUG, "proxy window lost selection ownership");
+	}
+
+	selection->owner = event->owner;
+
+	if (selection->owner == selection->window) {
+		// We have to use XCB_TIME_CURRENT_TIME when we claim the selection, so
+		// grab the actual timestamp here so we can answer TIMESTAMP conversion
+		// requests correctly.
+		selection->timestamp = event->timestamp;
+		return 1;
+	}
+
+	// doing this will give a selection notify where we actually handle the sync
+	xcb_convert_selection(
+		xwm->xcb_conn,
+		selection->window,
+		selection->atom,
+		xwm->atoms[TARGETS],
+		xwm->atoms[WL_SELECTION],
+		event->timestamp
+	);
+	xwm_schedule_flush(xwm);
+
+	return 1;
+}
+
+
+#endif /* WLR_HAS_XWAYLAND */
+#if WLR_HAS_XWAYLAND
+/* ===== source: xwayland/selection/outgoing.c ===== */
+#include <assert.h>
+#include <fcntl.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <wayland-util.h>
+#include <xcb/xfixes.h>
+
+static void WLR_xwayland_selection_outgoing_c_xwm_selection_send_notify(struct wlr_xwm *xwm,
+		xcb_selection_request_event_t *req, bool success) {
+	xcb_selection_notify_event_t selection_notify = {
+		.response_type = XCB_SELECTION_NOTIFY,
+		.sequence = 0,
+		.time = req->time,
+		.requestor = req->requestor,
+		.selection = req->selection,
+		.target = req->target,
+		.property = success ? req->property : XCB_ATOM_NONE,
+	};
+
+	wlr_log(WLR_DEBUG, "SendEvent destination=%" PRIu32 " SelectionNotify(31) time=%" PRIu32
+		" requestor=%" PRIu32 " selection=%" PRIu32 " target=%" PRIu32 " property=%" PRIu32,
+		req->requestor, req->time, req->requestor, req->selection, req->target,
+		selection_notify.property);
+	xwm_send_event_with_size(xwm->xcb_conn,
+		0, // propagate
+		req->requestor,
+		XCB_EVENT_MASK_NO_EVENT,
+		&selection_notify,
+		sizeof(selection_notify));
+	xwm_schedule_flush(xwm);
+}
+
+static int WLR_xwayland_selection_outgoing_c_xwm_selection_flush_source_data(
+		struct wlr_xwm_selection_transfer *transfer) {
+	xcb_change_property(transfer->selection->xwm->xcb_conn,
+		XCB_PROP_MODE_REPLACE,
+		transfer->request.requestor,
+		transfer->request.property,
+		transfer->request.target,
+		8, // format
+		transfer->source_data.size,
+		transfer->source_data.data);
+	xwm_schedule_flush(transfer->selection->xwm);
+	transfer->property_set = true;
+	size_t length = transfer->source_data.size;
+	transfer->source_data.size = 0;
+	return length;
+}
+
+static void WLR_xwayland_selection_outgoing_c_xwm_selection_transfer_start_outgoing(
+		struct wlr_xwm_selection_transfer *transfer);
+
+void xwm_selection_transfer_destroy_outgoing(
+		struct wlr_xwm_selection_transfer *transfer) {
+	wl_list_remove(&transfer->link);
+	wlr_log(WLR_DEBUG, "Destroying transfer %p", transfer);
+
+	xwm_selection_transfer_remove_event_source(transfer);
+	xwm_selection_transfer_close_wl_client_fd(transfer);
+	wl_array_release(&transfer->source_data);
+	free(transfer);
+}
+
+static int WLR_xwayland_selection_outgoing_c_xwm_data_source_read(int fd, uint32_t mask, void *data) {
+	struct wlr_xwm_selection_transfer *transfer = data;
+	struct wlr_xwm *xwm = transfer->selection->xwm;
+
+	void *p;
+	size_t current = transfer->source_data.size;
+	if (transfer->source_data.size < INCR_CHUNK_SIZE) {
+		p = wl_array_add(&transfer->source_data, INCR_CHUNK_SIZE);
+		if (p == NULL) {
+			wlr_log(WLR_ERROR, "Could not allocate selection source_data");
+			goto error_out;
+		}
+	} else {
+		p = (char *)transfer->source_data.data + transfer->source_data.size;
+	}
+
+	size_t available = transfer->source_data.alloc - current;
+	ssize_t len = read(fd, p, available);
+	if (len == -1) {
+		wlr_log_errno(WLR_ERROR, "read error from data source");
+		goto error_out;
+	}
+
+	wlr_log(WLR_DEBUG, "read %zd bytes (available %zu, mask 0x%x)", len,
+		available, mask);
+
+	transfer->source_data.size = current + len;
+	if (transfer->source_data.size >= INCR_CHUNK_SIZE) {
+		if (!transfer->incr) {
+			wlr_log(WLR_DEBUG, "got %zu bytes, starting incr",
+				transfer->source_data.size);
+
+			size_t incr_chunk_size = INCR_CHUNK_SIZE;
+			xcb_change_property(xwm->xcb_conn,
+				XCB_PROP_MODE_REPLACE,
+				transfer->request.requestor,
+				transfer->request.property,
+				xwm->atoms[INCR],
+				32, /* format */
+				1, &incr_chunk_size);
+			transfer->incr = true;
+			transfer->property_set = true;
+			transfer->flush_property_on_delete = true;
+			xwm_selection_transfer_remove_event_source(transfer);
+			WLR_xwayland_selection_outgoing_c_xwm_selection_send_notify(xwm, &transfer->request, true);
+		} else if (transfer->property_set) {
+			wlr_log(WLR_DEBUG, "got %zu bytes, waiting for property delete",
+				transfer->source_data.size);
+
+			transfer->flush_property_on_delete = true;
+			xwm_selection_transfer_remove_event_source(transfer);
+		} else {
+			wlr_log(WLR_DEBUG, "got %zu bytes, property deleted, setting new "
+				"property", transfer->source_data.size);
+			WLR_xwayland_selection_outgoing_c_xwm_selection_flush_source_data(transfer);
+		}
+	} else if (len == 0 && !transfer->incr) {
+		wlr_log(WLR_DEBUG, "non-incr transfer complete");
+		WLR_xwayland_selection_outgoing_c_xwm_selection_flush_source_data(transfer);
+		WLR_xwayland_selection_outgoing_c_xwm_selection_send_notify(xwm, &transfer->request, true);
+		xwm_selection_transfer_destroy_outgoing(transfer);
+	} else if (len == 0 && transfer->incr) {
+		wlr_log(WLR_DEBUG, "incr transfer complete");
+
+		transfer->flush_property_on_delete = true;
+		if (transfer->property_set) {
+			wlr_log(WLR_DEBUG, "got %zu bytes, waiting for property delete",
+				transfer->source_data.size);
+		} else {
+			wlr_log(WLR_DEBUG, "got %zu bytes, property deleted, setting new "
+				"property", transfer->source_data.size);
+			WLR_xwayland_selection_outgoing_c_xwm_selection_flush_source_data(transfer);
+		}
+		xwm_selection_transfer_remove_event_source(transfer);
+		xwm_selection_transfer_close_wl_client_fd(transfer);
+	} else {
+		wlr_log(WLR_DEBUG, "nothing happened, buffered the bytes");
+	}
+
+	return 1;
+
+error_out:
+	WLR_xwayland_selection_outgoing_c_xwm_selection_send_notify(xwm, &transfer->request, false);
+	xwm_selection_transfer_destroy_outgoing(transfer);
+	return 0;
+}
+
+void xwm_send_incr_chunk(struct wlr_xwm_selection_transfer *transfer) {
+	wlr_log(WLR_DEBUG, "property deleted");
+
+	transfer->property_set = false;
+	if (transfer->flush_property_on_delete) {
+		wlr_log(WLR_DEBUG, "setting new property, %zu bytes",
+			transfer->source_data.size);
+		transfer->flush_property_on_delete = false;
+		int length = WLR_xwayland_selection_outgoing_c_xwm_selection_flush_source_data(transfer);
+
+		if (transfer->wl_client_fd >= 0) {
+			WLR_xwayland_selection_outgoing_c_xwm_selection_transfer_start_outgoing(transfer);
+		} else if (length > 0) {
+			/* Transfer is all done, but queue a flush for
+			 * the delete of the last chunk so we can set
+			 * the 0 sized property to signal the end of
+			 * the transfer. */
+			transfer->flush_property_on_delete = true;
+			wl_array_release(&transfer->source_data);
+			wl_array_init(&transfer->source_data);
+		} else {
+			xwm_selection_transfer_destroy_outgoing(transfer);
+		}
+	}
+}
+
+static void WLR_xwayland_selection_outgoing_c_xwm_selection_source_send(struct wlr_xwm_selection *selection,
+		const char *mime_type, int32_t fd) {
+	if (selection == &selection->xwm->clipboard_selection) {
+		struct wlr_data_source *source =
+			selection->xwm->seat->selection_source;
+		if (source != NULL) {
+			wlr_data_source_send(source, mime_type, fd);
+			return;
+		}
+	} else if (selection == &selection->xwm->primary_selection) {
+		struct wlr_primary_selection_source *source =
+			selection->xwm->seat->primary_selection_source;
+		if (source != NULL) {
+			wlr_primary_selection_source_send(source, mime_type, fd);
+			return;
+		}
+	} else if (selection == &selection->xwm->dnd_selection) {
+		struct wlr_data_source *source =
+			selection->xwm->seat->drag_source;
+		if (source != NULL) {
+			wlr_data_source_send(source, mime_type, fd);
+			return;
+		}
+	}
+
+	wlr_log(WLR_DEBUG, "not sending selection: no selection source available");
+}
+
+static void WLR_xwayland_selection_outgoing_c_xwm_selection_transfer_start_outgoing(
+		struct wlr_xwm_selection_transfer *transfer) {
+	struct wlr_xwm *xwm = transfer->selection->xwm;
+	struct wl_event_loop *loop =
+		wl_display_get_event_loop(xwm->xwayland->wl_display);
+	wlr_log(WLR_DEBUG, "Starting transfer %p", transfer);
+	transfer->event_source = wl_event_loop_add_fd(loop, transfer->wl_client_fd,
+		WL_EVENT_READABLE, WLR_xwayland_selection_outgoing_c_xwm_data_source_read, transfer);
+}
+
+static struct wl_array *WLR_xwayland_selection_outgoing_c_xwm_selection_source_get_mime_types(
+		struct wlr_xwm_selection *selection) {
+	if (selection == &selection->xwm->clipboard_selection) {
+		struct wlr_data_source *source =
+			selection->xwm->seat->selection_source;
+		if (source != NULL) {
+			return &source->mime_types;
+		}
+	} else if (selection == &selection->xwm->primary_selection) {
+		struct wlr_primary_selection_source *source =
+			selection->xwm->seat->primary_selection_source;
+		if (source != NULL) {
+			return &source->mime_types;
+		}
+	} else if (selection == &selection->xwm->dnd_selection) {
+		struct wlr_data_source *source =
+			selection->xwm->seat->drag_source;
+		if (source != NULL) {
+			return &source->mime_types;
+		}
+	}
+	return NULL;
+}
+
+/**
+ * Read the Wayland selection and send it to an Xwayland client.
+ */
+static bool WLR_xwayland_selection_outgoing_c_xwm_selection_send_data(struct wlr_xwm_selection *selection,
+		xcb_selection_request_event_t *req, const char *mime_type) {
+	// Check MIME type
+	struct wl_array *mime_types =
+		WLR_xwayland_selection_outgoing_c_xwm_selection_source_get_mime_types(selection);
+	if (mime_types == NULL) {
+		wlr_log(WLR_ERROR, "not sending selection: no MIME type list available");
+		return false;
+	}
+
+	bool found = false;
+	char **mime_type_ptr;
+	wl_array_for_each(mime_type_ptr, mime_types) {
+		char *t = *mime_type_ptr;
+		if (strcmp(t, mime_type) == 0) {
+			found = true;
+			break;
+		}
+	}
+	if (!found) {
+		wlr_log(WLR_ERROR, "not sending selection: "
+			"requested an unsupported MIME type %s", mime_type);
+		return false;
+	}
+
+	struct wlr_xwm_selection_transfer *transfer = calloc(1, sizeof(*transfer));
+	if (transfer == NULL) {
+		wlr_log(WLR_ERROR, "Allocation failed");
+		return false;
+	}
+
+	xwm_selection_transfer_init(transfer, selection);
+	transfer->request = *req;
+	wl_array_init(&transfer->source_data);
+
+	int p[2];
+	if (pipe(p) == -1) {
+		wlr_log_errno(WLR_ERROR, "pipe() failed");
+		wl_array_release(&transfer->source_data);
+		free(transfer);
+		return false;
+	}
+
+	fcntl(p[0], F_SETFD, FD_CLOEXEC);
+	fcntl(p[0], F_SETFL, O_NONBLOCK);
+	fcntl(p[1], F_SETFD, FD_CLOEXEC);
+	fcntl(p[1], F_SETFL, O_NONBLOCK);
+
+	transfer->wl_client_fd = p[0];
+
+	wlr_log(WLR_DEBUG, "Sending Wayland selection %u to Xwayland window with "
+		"MIME type %s, target %u, transfer %p", req->target, mime_type,
+		req->target, transfer);
+	WLR_xwayland_selection_outgoing_c_xwm_selection_source_send(selection, mime_type, p[1]);
+
+	// It seems that if we ever try to reply to a selection request after
+	// another has been sent by the same requestor, the requestor never reads
+	// from it. It appears to only ever read from the latest, so purge stale
+	// transfers to prevent clipboard hangs.
+	struct wlr_xwm_selection_transfer *outgoing, *tmp;
+	wl_list_for_each_safe(outgoing, tmp, &selection->outgoing, link) {
+		if (transfer->request.requestor == outgoing->request.requestor) {
+			wlr_log(WLR_DEBUG, "Destroying stale transfer %p", outgoing);
+			WLR_xwayland_selection_outgoing_c_xwm_selection_send_notify(selection->xwm, &outgoing->request, false);
+			xwm_selection_transfer_destroy_outgoing(outgoing);
+		} else {
+			wlr_log(WLR_DEBUG, "Transfer %p still running", outgoing);
+		}
+	}
+
+	wl_list_insert(&selection->outgoing, &transfer->link);
+
+	WLR_xwayland_selection_outgoing_c_xwm_selection_transfer_start_outgoing(transfer);
+
+	return true;
+}
+
+static void WLR_xwayland_selection_outgoing_c_xwm_selection_send_targets(struct wlr_xwm_selection *selection,
+		xcb_selection_request_event_t *req) {
+	struct wlr_xwm *xwm = selection->xwm;
+
+	struct wl_array *mime_types =
+		WLR_xwayland_selection_outgoing_c_xwm_selection_source_get_mime_types(selection);
+	if (mime_types == NULL) {
+		wlr_log(WLR_ERROR, "not sending selection targets: "
+			"no selection source available");
+		WLR_xwayland_selection_outgoing_c_xwm_selection_send_notify(selection->xwm, req, false);
+		return;
+	}
+
+	size_t n = 2 + mime_types->size / sizeof(char *);
+	xcb_atom_t *targets = malloc(n * sizeof(targets[0]));
+	if (targets == NULL) {
+		wlr_log(WLR_ERROR, "Allocation failure");
+		return;
+	}
+	targets[0] = xwm->atoms[TIMESTAMP];
+	targets[1] = xwm->atoms[TARGETS];
+
+	size_t i = 0;
+	char **mime_type_ptr;
+	wl_array_for_each(mime_type_ptr, mime_types) {
+		char *mime_type = *mime_type_ptr;
+		targets[2+i] = xwm_mime_type_to_atom(xwm, mime_type);
+		++i;
+	}
+
+	xcb_change_property(xwm->xcb_conn,
+		XCB_PROP_MODE_REPLACE,
+		req->requestor,
+		req->property,
+		XCB_ATOM_ATOM,
+		32, // format
+		n, targets);
+
+	free(targets);
+
+	WLR_xwayland_selection_outgoing_c_xwm_selection_send_notify(selection->xwm, req, true);
+}
+
+static void WLR_xwayland_selection_outgoing_c_xwm_selection_send_timestamp(struct wlr_xwm_selection *selection,
+		xcb_selection_request_event_t *req) {
+	xcb_change_property(selection->xwm->xcb_conn,
+		XCB_PROP_MODE_REPLACE,
+		req->requestor,
+		req->property,
+		XCB_ATOM_INTEGER,
+		32, // format
+		1, &selection->timestamp);
+
+	WLR_xwayland_selection_outgoing_c_xwm_selection_send_notify(selection->xwm, req, true);
+}
+
+void xwm_handle_selection_request(struct wlr_xwm *xwm,
+		xcb_selection_request_event_t *req) {
+	wlr_log(WLR_DEBUG, "XCB_SELECTION_REQUEST (time=%u owner=%u, requestor=%u "
+		"selection=%u, target=%u, property=%u)",
+		req->time, req->owner, req->requestor, req->selection, req->target,
+		req->property);
+
+	if (req->selection == xwm->atoms[CLIPBOARD_MANAGER]) {
+		// The wlroots clipboard should already have grabbed the first target,
+		// so just send selection notify now. This isn't synchronized with the
+		// clipboard finishing getting the data, so there's a race here.
+		WLR_xwayland_selection_outgoing_c_xwm_selection_send_notify(xwm, req, true);
+		return;
+	}
+
+	struct wlr_xwm_selection *selection =
+		xwm_get_selection(xwm, req->selection);
+	if (selection == NULL) {
+		wlr_log(WLR_DEBUG, "received selection request for unknown selection");
+		goto fail_notify_requestor;
+	}
+
+	if (req->requestor == selection->window) {
+		wlr_log(WLR_ERROR, "selection request should have been caught before");
+		goto fail_notify_requestor;
+	}
+
+	if (selection->window != req->owner) {
+		if (req->time != XCB_CURRENT_TIME && req->time < selection->timestamp) {
+			wlr_log(WLR_DEBUG, "ignored old request from timestamp %d; expected > %d",
+					req->time, selection->timestamp);
+			goto fail_notify_requestor;
+		}
+
+		wlr_log(WLR_DEBUG, "received selection request with invalid owner");
+		// Don't fail (`goto fail_notify_requestor`) the selection request if we're
+		// no longer the selection owner.
+		return;
+	}
+
+	bool dnd_allowed = selection == &xwm->dnd_selection
+		&& (xwm->drag_focus != NULL || xwm->drop_focus != NULL);
+
+	// No xwayland surface focused, deny access to clipboard
+	if (xwm->focus_surface == NULL && !dnd_allowed) {
+		if (wlr_log_get_verbosity() >= WLR_DEBUG) {
+			char *selection_name = xwm_get_atom_name(xwm, selection->atom);
+			wlr_log(WLR_DEBUG, "denying read access to selection %u (%s): "
+				"no xwayland surface focused", selection->atom, selection_name);
+			free(selection_name);
+		}
+		goto fail_notify_requestor;
+	}
+
+	if (req->target == xwm->atoms[TARGETS]) {
+		WLR_xwayland_selection_outgoing_c_xwm_selection_send_targets(selection, req);
+	} else if (req->target == xwm->atoms[TIMESTAMP]) {
+		WLR_xwayland_selection_outgoing_c_xwm_selection_send_timestamp(selection, req);
+	} else if (req->target == xwm->atoms[DELETE]) {
+		WLR_xwayland_selection_outgoing_c_xwm_selection_send_notify(selection->xwm, req, true);
+	} else {
+		// Send data
+		char *mime_type = xwm_mime_type_from_atom(xwm, req->target);
+		if (mime_type == NULL) {
+			wlr_log(WLR_ERROR, "ignoring selection request: unknown atom %u",
+				req->target);
+			goto fail_notify_requestor;
+		}
+
+		bool send_success = WLR_xwayland_selection_outgoing_c_xwm_selection_send_data(selection, req, mime_type);
+		free(mime_type);
+		if (!send_success) {
+			goto fail_notify_requestor;
+		}
+	}
+
+	return;
+
+fail_notify_requestor:
+	// Something went wrong, and there won't be any data being sent to the
+	// requestor, so let them know.
+	WLR_xwayland_selection_outgoing_c_xwm_selection_send_notify(xwm, req, false);
+}
+
+void xwm_handle_selection_destroy_notify(struct wlr_xwm *xwm,
+		xcb_destroy_notify_event_t *event) {
+	struct wlr_xwm_selection *selections[] = {
+		&xwm->clipboard_selection,
+		&xwm->primary_selection,
+		&xwm->dnd_selection,
+	};
+
+	for (size_t i = 0; i < sizeof(selections)/sizeof(selections[0]); ++i) {
+		struct wlr_xwm_selection *selection = selections[i];
+
+		struct wlr_xwm_selection_transfer *outgoing, *tmp;
+		wl_list_for_each_safe(outgoing, tmp, &selection->outgoing, link) {
+			if (event->window == outgoing->request.requestor) {
+				xwm_selection_transfer_destroy_outgoing(outgoing);
+			}
+		}
+	}
+}
+
+
+#endif /* WLR_HAS_XWAYLAND */
+#if WLR_HAS_XWAYLAND
+/* ===== source: xwayland/selection/selection.c ===== */
+#include <assert.h>
+#include <fcntl.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <xcb/xfixes.h>
+
+void xwm_selection_transfer_remove_event_source(
+		struct wlr_xwm_selection_transfer *transfer) {
+	if (transfer->event_source != NULL) {
+		wl_event_source_remove(transfer->event_source);
+		transfer->event_source = NULL;
+	}
+}
+
+void xwm_selection_transfer_close_wl_client_fd(
+		struct wlr_xwm_selection_transfer *transfer) {
+	if (transfer->wl_client_fd >= 0) {
+		close(transfer->wl_client_fd);
+		transfer->wl_client_fd = -1;
+	}
+}
+
+void xwm_selection_transfer_destroy_property_reply(
+		struct wlr_xwm_selection_transfer *transfer) {
+	free(transfer->property_reply);
+	transfer->property_reply = NULL;
+}
+
+void xwm_selection_transfer_init(struct wlr_xwm_selection_transfer *transfer,
+		struct wlr_xwm_selection *selection) {
+	*transfer = (struct wlr_xwm_selection_transfer){
+		.selection = selection,
+		.wl_client_fd = -1,
+	};
+}
+
+void xwm_selection_transfer_destroy(
+		struct wlr_xwm_selection_transfer *transfer) {
+	if (!transfer) {
+		return;
+	}
+
+	xwm_selection_transfer_destroy_property_reply(transfer);
+	xwm_selection_transfer_remove_event_source(transfer);
+	xwm_selection_transfer_close_wl_client_fd(transfer);
+
+	if (transfer->incoming_window) {
+		struct wlr_xwm *xwm = transfer->selection->xwm;
+		xcb_destroy_window(xwm->xcb_conn, transfer->incoming_window);
+		xwm_schedule_flush(xwm);
+	}
+
+	wl_list_remove(&transfer->link);
+	free(transfer);
+}
+
+xcb_atom_t xwm_mime_type_to_atom(struct wlr_xwm *xwm, char *mime_type) {
+	if (strcmp(mime_type, "text/plain;charset=utf-8") == 0) {
+		return xwm->atoms[UTF8_STRING];
+	} else if (strcmp(mime_type, "text/plain") == 0) {
+		return xwm->atoms[TEXT];
+	}
+
+	xcb_intern_atom_cookie_t cookie =
+		xcb_intern_atom(xwm->xcb_conn, 0, strlen(mime_type), mime_type);
+	xcb_intern_atom_reply_t *reply =
+		xcb_intern_atom_reply(xwm->xcb_conn, cookie, NULL);
+	if (reply == NULL) {
+		return XCB_ATOM_NONE;
+	}
+	xcb_atom_t atom = reply->atom;
+	free(reply);
+	return atom;
+}
+
+char *xwm_mime_type_from_atom(struct wlr_xwm *xwm, xcb_atom_t atom) {
+	if (atom == xwm->atoms[UTF8_STRING]) {
+		return strdup("text/plain;charset=utf-8");
+	} else if (atom == xwm->atoms[TEXT]) {
+		return strdup("text/plain");
+	} else {
+		return xwm_get_atom_name(xwm, atom);
+	}
+}
+
+struct wlr_xwm_selection *xwm_get_selection(struct wlr_xwm *xwm,
+		xcb_atom_t selection_atom) {
+	if (selection_atom == xwm->atoms[CLIPBOARD]) {
+		return &xwm->clipboard_selection;
+	} else if (selection_atom == xwm->atoms[PRIMARY]) {
+		return &xwm->primary_selection;
+	} else if (selection_atom == xwm->atoms[DND_SELECTION]) {
+		return &xwm->dnd_selection;
+	} else {
+		return NULL;
+	}
+}
+
+static int WLR_xwayland_selection_selection_c_xwm_handle_selection_property_notify(struct wlr_xwm *xwm,
+		xcb_property_notify_event_t *event) {
+	struct wlr_xwm_selection *selections[] = {
+		&xwm->clipboard_selection,
+		&xwm->primary_selection,
+		&xwm->dnd_selection,
+	};
+
+	for (size_t i = 0; i < sizeof(selections)/sizeof(selections[0]); ++i) {
+		struct wlr_xwm_selection *selection = selections[i];
+
+		if (event->state == XCB_PROPERTY_NEW_VALUE &&
+				event->atom == xwm->atoms[WL_SELECTION]) {
+			struct wlr_xwm_selection_transfer *transfer =
+				xwm_selection_find_incoming_transfer_by_window(selection,
+						event->window);
+			if (transfer) {
+				if (transfer->incr) {
+					xwm_get_incr_chunk(transfer);
+				}
+
+				return 1;
+			}
+		}
+
+		struct wlr_xwm_selection_transfer *outgoing;
+		wl_list_for_each(outgoing, &selection->outgoing, link) {
+			if (event->window == outgoing->request.requestor) {
+				if (event->state == XCB_PROPERTY_DELETE &&
+						event->atom == outgoing->request.property &&
+						outgoing->incr) {
+					xwm_send_incr_chunk(outgoing);
+				}
+				return 1;
+			}
+		}
+	}
+
+	return 0;
+}
+
+int xwm_handle_selection_event(struct wlr_xwm *xwm,
+		xcb_generic_event_t *event) {
+	if (xwm->seat == NULL) {
+		wlr_log(WLR_DEBUG, "not handling selection events: "
+			"no seat assigned to xwayland");
+		return 0;
+	}
+
+	switch (event->response_type & XCB_EVENT_RESPONSE_TYPE_MASK) {
+	case XCB_SELECTION_NOTIFY:
+		xwm_handle_selection_notify(xwm, (xcb_selection_notify_event_t *)event);
+		return 1;
+	case XCB_PROPERTY_NOTIFY:
+		return WLR_xwayland_selection_selection_c_xwm_handle_selection_property_notify(xwm,
+			(xcb_property_notify_event_t *)event);
+	case XCB_SELECTION_REQUEST:
+		xwm_handle_selection_request(xwm,
+			(xcb_selection_request_event_t *)event);
+		return 1;
+	}
+
+	switch (event->response_type - xwm->xfixes->first_event) {
+	case XCB_XFIXES_SELECTION_NOTIFY:
+		// an X11 window has copied something to the clipboard
+		return xwm_handle_xfixes_selection_notify(xwm,
+			(xcb_xfixes_selection_notify_event_t *)event);
+	}
+
+	return 0;
+}
+
+void xwm_selection_init(struct wlr_xwm_selection *selection,
+		struct wlr_xwm *xwm, xcb_atom_t atom) {
+	*selection = (struct wlr_xwm_selection){
+		.xwm = xwm,
+		.atom = atom,
+		.window = xcb_generate_id(xwm->xcb_conn),
+	};
+	wl_list_init(&selection->incoming);
+	wl_list_init(&selection->outgoing);
+
+	if (atom == xwm->atoms[DND_SELECTION]) {
+		xcb_create_window(
+			xwm->xcb_conn,
+			XCB_COPY_FROM_PARENT,
+			selection->window,
+			xwm->screen->root,
+			0, 0,
+			8192, 8192,
+			0,
+			XCB_WINDOW_CLASS_INPUT_ONLY,
+			xwm->screen->root_visual,
+			XCB_CW_EVENT_MASK,
+			(uint32_t[]){
+				XCB_EVENT_MASK_SUBSTRUCTURE_NOTIFY | XCB_EVENT_MASK_PROPERTY_CHANGE
+			}
+		);
+
+		xcb_change_property(
+			xwm->xcb_conn,
+			XCB_PROP_MODE_REPLACE,
+			selection->window,
+			xwm->atoms[DND_AWARE],
+			XCB_ATOM_ATOM,
+			32, // format
+			1,
+			&(uint32_t){XDND_VERSION}
+		);
+	} else {
+		xcb_create_window(
+			xwm->xcb_conn,
+			XCB_COPY_FROM_PARENT,
+			selection->window,
+			xwm->screen->root,
+			0, 0,
+			10, 10,
+			0,
+			XCB_WINDOW_CLASS_INPUT_OUTPUT,
+			xwm->screen->root_visual,
+			XCB_CW_EVENT_MASK,
+			(uint32_t[]){
+				XCB_EVENT_MASK_SUBSTRUCTURE_NOTIFY | XCB_EVENT_MASK_PROPERTY_CHANGE
+			}
+		);
+
+		if (atom == xwm->atoms[CLIPBOARD]) {
+			xcb_set_selection_owner(xwm->xcb_conn, selection->window,
+				xwm->atoms[CLIPBOARD_MANAGER], XCB_TIME_CURRENT_TIME);
+		} else {
+			assert(atom == xwm->atoms[PRIMARY]);
+		}
+	}
+
+	uint32_t mask =
+		XCB_XFIXES_SELECTION_EVENT_MASK_SET_SELECTION_OWNER |
+		XCB_XFIXES_SELECTION_EVENT_MASK_SELECTION_WINDOW_DESTROY |
+		XCB_XFIXES_SELECTION_EVENT_MASK_SELECTION_CLIENT_CLOSE;
+	xcb_xfixes_select_selection_input(xwm->xcb_conn, selection->window,
+		selection->atom, mask);
+}
+
+void xwm_selection_finish(struct wlr_xwm_selection *selection) {
+	if (!selection) {
+		return;
+	}
+
+	struct wlr_xwm_selection_transfer *outgoing, *tmp;
+	wl_list_for_each_safe(outgoing, tmp, &selection->outgoing, link) {
+		wlr_log(WLR_INFO, "destroyed pending transfer %p", outgoing);
+		xwm_selection_transfer_destroy_outgoing(outgoing);
+	}
+
+	struct wlr_xwm_selection_transfer *incoming;
+	wl_list_for_each_safe(incoming, tmp, &selection->incoming, link) {
+		xwm_selection_transfer_destroy(incoming);
+	}
+
+	xcb_destroy_window(selection->xwm->xcb_conn, selection->window);
+}
+
+static void WLR_xwayland_selection_selection_c_xwm_selection_set_owner(struct wlr_xwm_selection *selection,
+		bool set) {
+	if (set) {
+		xcb_set_selection_owner(selection->xwm->xcb_conn,
+			selection->window,
+			selection->atom,
+			XCB_TIME_CURRENT_TIME);
+		xwm_schedule_flush(selection->xwm);
+	} else {
+		if (selection->owner == selection->window) {
+			xcb_set_selection_owner(selection->xwm->xcb_conn,
+				XCB_WINDOW_NONE,
+				selection->atom,
+				selection->timestamp);
+			xwm_schedule_flush(selection->xwm);
+		}
+	}
+}
+
+static void WLR_xwayland_selection_selection_c_handle_seat_set_selection(struct wl_listener *listener,
+		void *data) {
+	struct wlr_seat *seat = data;
+	struct wlr_xwm *xwm =
+		wl_container_of(listener, xwm, seat_set_selection);
+	struct wlr_data_source *source = seat->selection_source;
+
+	if (source != NULL && data_source_is_xwayland(source)) {
+		return;
+	}
+
+	WLR_xwayland_selection_selection_c_xwm_selection_set_owner(&xwm->clipboard_selection, source != NULL);
+}
+
+static void WLR_xwayland_selection_selection_c_handle_seat_set_primary_selection(struct wl_listener *listener,
+		void *data) {
+	struct wlr_xwm *xwm =
+		wl_container_of(listener, xwm, seat_set_primary_selection);
+	struct wlr_seat *seat = xwm->seat;
+	struct wlr_primary_selection_source *source =
+		seat->primary_selection_source;
+
+	if (source != NULL && primary_selection_source_is_xwayland(source)) {
+		return;
+	}
+
+	WLR_xwayland_selection_selection_c_xwm_selection_set_owner(&xwm->primary_selection, source != NULL);
+}
+
+static void WLR_xwayland_selection_selection_c_seat_handle_start_drag(struct wl_listener *listener, void *data) {
+	struct wlr_xwm *xwm = wl_container_of(listener, xwm, seat_start_drag);
+	struct wlr_drag *drag = data;
+
+	WLR_xwayland_selection_selection_c_xwm_selection_set_owner(&xwm->dnd_selection, drag != NULL);
+	xwm_seat_handle_start_drag(xwm, drag);
+}
+
+void xwm_set_seat(struct wlr_xwm *xwm, struct wlr_seat *seat) {
+	if (xwm->seat != NULL) {
+		wl_list_remove(&xwm->seat_set_selection.link);
+		wl_list_remove(&xwm->seat_set_primary_selection.link);
+		wl_list_remove(&xwm->seat_start_drag.link);
+		xwm->seat = NULL;
+	}
+
+	if (seat == NULL) {
+		return;
+	}
+
+	xwm->seat = seat;
+
+	wl_signal_add(&seat->events.set_selection, &xwm->seat_set_selection);
+	xwm->seat_set_selection.notify = WLR_xwayland_selection_selection_c_handle_seat_set_selection;
+	wl_signal_add(&seat->events.set_primary_selection,
+		&xwm->seat_set_primary_selection);
+	xwm->seat_set_primary_selection.notify = WLR_xwayland_selection_selection_c_handle_seat_set_primary_selection;
+	wl_signal_add(&seat->events.start_drag, &xwm->seat_start_drag);
+	xwm->seat_start_drag.notify = WLR_xwayland_selection_selection_c_seat_handle_start_drag;
+
+	WLR_xwayland_selection_selection_c_handle_seat_set_selection(&xwm->seat_set_selection, seat);
+	WLR_xwayland_selection_selection_c_handle_seat_set_primary_selection(&xwm->seat_set_primary_selection, seat);
+}
+
+
+#endif /* WLR_HAS_XWAYLAND */
+#if WLR_HAS_XWAYLAND
+/* ===== source: xwayland/server.c ===== */
+#include <assert.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <stdlib.h>
+#include <stdnoreturn.h>
+#include <sys/socket.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+#include <wayland-server-core.h>
+
+static void WLR_xwayland_server_c_safe_close(int fd) {
+	if (fd >= 0) {
+		close(fd);
+	}
+}
+
+noreturn static void WLR_xwayland_server_c_exec_xwayland(struct wlr_xwayland_server *server,
+		int notify_fd) {
+	if (!set_cloexec(server->x_fd[0], false) ||
+			!set_cloexec(server->x_fd[1], false) ||
+			!set_cloexec(server->wl_fd[1], false)) {
+		wlr_log(WLR_ERROR, "Failed to unset CLOEXEC on FD");
+		_exit(EXIT_FAILURE);
+	}
+	if (server->options.enable_wm && !set_cloexec(server->wm_fd[1], false)) {
+		wlr_log(WLR_ERROR, "Failed to unset CLOEXEC on FD");
+		_exit(EXIT_FAILURE);
+	}
+
+	char *argv[64] = {0};
+	size_t i = 0;
+
+	char listenfd0[16], listenfd1[16], displayfd[16];
+	snprintf(listenfd0, sizeof(listenfd0), "%d", server->x_fd[0]);
+	snprintf(listenfd1, sizeof(listenfd1), "%d", server->x_fd[1]);
+	snprintf(displayfd, sizeof(displayfd), "%d", notify_fd);
+
+	argv[i++] = "Xwayland";
+	argv[i++] = server->display_name;
+	argv[i++] = "-rootless";
+	argv[i++] = "-core";
+
+	argv[i++] = "-terminate";
+#if HAVE_XWAYLAND_TERMINATE_DELAY
+	char terminate_delay[16];
+	if (server->options.terminate_delay > 0) {
+		snprintf(terminate_delay, sizeof(terminate_delay), "%d",
+			server->options.terminate_delay);
+		argv[i++] = terminate_delay;
+	}
+#endif
+
+#if HAVE_XWAYLAND_LISTENFD
+	argv[i++] = "-listenfd";
+	argv[i++] = listenfd0;
+	argv[i++] = "-listenfd";
+	argv[i++] = listenfd1;
+#else
+	argv[i++] = "-listen";
+	argv[i++] = listenfd0;
+	argv[i++] = "-listen";
+	argv[i++] = listenfd1;
+#endif
+	argv[i++] = "-displayfd";
+	argv[i++] = displayfd;
+
+	char wmfd[16];
+	if (server->options.enable_wm) {
+		snprintf(wmfd, sizeof(wmfd), "%d", server->wm_fd[1]);
+		argv[i++] = "-wm";
+		argv[i++] = wmfd;
+	}
+
+#if HAVE_XWAYLAND_NO_TOUCH_POINTER_EMULATION
+	if (server->options.no_touch_pointer_emulation) {
+		argv[i++] = "-noTouchPointerEmulation";
+	}
+#else
+	server->options.no_touch_pointer_emulation = false;
+#endif
+
+#if HAVE_XWAYLAND_FORCE_XRANDR_EMULATION
+	if (server->options.force_xrandr_emulation) {
+		argv[i++] = "-force-xrandr-emulation";
+	}
+#else
+	server->options.force_xrandr_emulation = false;
+#endif
+
+	argv[i++] = NULL;
+
+	assert(i <= sizeof(argv) / sizeof(argv[0]));
+
+	char wayland_socket_str[16];
+	snprintf(wayland_socket_str, sizeof(wayland_socket_str), "%d", server->wl_fd[1]);
+	setenv("WAYLAND_SOCKET", wayland_socket_str, true);
+
+	wlr_log(WLR_INFO, "Starting Xwayland on :%d", server->display);
+
+	// Closes stdout/stderr depending on log verbosity
+	enum wlr_log_importance verbosity = wlr_log_get_verbosity();
+	int devnull = open("/dev/null", O_WRONLY | O_CREAT | O_CLOEXEC, 0666);
+	if (devnull < 0) {
+		wlr_log_errno(WLR_ERROR, "XWayland: failed to open /dev/null");
+		_exit(EXIT_FAILURE);
+	}
+	if (verbosity < WLR_INFO) {
+		dup2(devnull, STDOUT_FILENO);
+	}
+	if (verbosity < WLR_ERROR) {
+		dup2(devnull, STDERR_FILENO);
+	}
+
+	const char *xwayland_path = getenv("WLR_XWAYLAND");
+	if (xwayland_path) {
+		wlr_log(WLR_INFO, "Using Xwayland binary '%s' due to WLR_XWAYLAND",
+			xwayland_path);
+	} else {
+		xwayland_path = XWAYLAND_PATH;
+	}
+
+	// This returns if and only if the call fails
+	execvp(xwayland_path, argv);
+
+	wlr_log_errno(WLR_ERROR, "failed to exec %s", xwayland_path);
+	close(devnull);
+	_exit(EXIT_FAILURE);
+}
+
+static void WLR_xwayland_server_c_server_finish_process(struct wlr_xwayland_server *server) {
+	if (!server || server->display == -1) {
+		return;
+	}
+
+	if (server->x_fd_read_event[0]) {
+		wl_event_source_remove(server->x_fd_read_event[0]);
+		wl_event_source_remove(server->x_fd_read_event[1]);
+
+		server->x_fd_read_event[0] = server->x_fd_read_event[1] = NULL;
+	}
+
+	if (server->client) {
+		wl_list_remove(&server->client_destroy.link);
+		wl_client_destroy(server->client);
+	}
+	if (server->pipe_source) {
+		wl_event_source_remove(server->pipe_source);
+	}
+
+	WLR_xwayland_server_c_safe_close(server->wl_fd[0]);
+	WLR_xwayland_server_c_safe_close(server->wl_fd[1]);
+	WLR_xwayland_server_c_safe_close(server->wm_fd[0]);
+	WLR_xwayland_server_c_safe_close(server->wm_fd[1]);
+	memset(server, 0, offsetof(struct wlr_xwayland_server, display));
+	server->wl_fd[0] = server->wl_fd[1] = -1;
+	server->wm_fd[0] = server->wm_fd[1] = -1;
+
+	/* We do not kill the Xwayland process, it dies to broken pipe
+	 * after we close our side of the wm/wl fds. This is more reliable
+	 * than trying to kill something that might no longer be Xwayland.
+	 */
+}
+
+static void WLR_xwayland_server_c_server_finish_display(struct wlr_xwayland_server *server) {
+	if (!server) {
+		return;
+	}
+
+	wl_list_remove(&server->display_destroy.link);
+	wl_list_init(&server->display_destroy.link);
+
+	if (server->display == -1) {
+		return;
+	}
+
+	WLR_xwayland_server_c_safe_close(server->x_fd[0]);
+	WLR_xwayland_server_c_safe_close(server->x_fd[1]);
+	server->x_fd[0] = server->x_fd[1] = -1;
+
+	unlink_display_sockets(server->display);
+	server->display = -1;
+	server->display_name[0] = '\0';
+}
+
+static bool WLR_xwayland_server_c_server_start(struct wlr_xwayland_server *server);
+static bool WLR_xwayland_server_c_server_start_lazy(struct wlr_xwayland_server *server);
+
+static void WLR_xwayland_server_c_handle_client_destroy(struct wl_listener *listener, void *data) {
+	struct wlr_xwayland_server *server =
+		wl_container_of(listener, server, client_destroy);
+
+	if (server->pipe_source) {
+		// Xwayland failed to start, let the readiness handler deal with it
+		return;
+	}
+
+	// Don't call client destroy: it's being destroyed already
+	server->client = NULL;
+	wl_list_remove(&server->client_destroy.link);
+
+	WLR_xwayland_server_c_server_finish_process(server);
+
+	if (time(NULL) - server->server_start > 5) {
+		if (server->options.lazy) {
+			wlr_log(WLR_INFO, "Restarting Xwayland (lazy)");
+			WLR_xwayland_server_c_server_start_lazy(server);
+		} else  {
+			wlr_log(WLR_INFO, "Restarting Xwayland");
+			WLR_xwayland_server_c_server_start(server);
+		}
+	}
+}
+
+static void WLR_xwayland_server_c_handle_display_destroy(struct wl_listener *listener, void *data) {
+	struct wlr_xwayland_server *server =
+		wl_container_of(listener, server, display_destroy);
+
+	// Don't call client destroy: the display is being destroyed, it's too late
+	if (server->client) {
+		server->client = NULL;
+		wl_list_remove(&server->client_destroy.link);
+	}
+
+	wlr_xwayland_server_destroy(server);
+}
+
+static int WLR_xwayland_server_c_xserver_handle_ready(int fd, uint32_t mask, void *data) {
+	struct wlr_xwayland_server *server = data;
+
+	if (mask & WL_EVENT_READABLE) {
+		/* Xwayland writes to the pipe twice, so if we close it too early
+		 * it's possible the second write will fail and Xwayland shuts down.
+		 * Make sure we read until end of line marker to avoid this.
+		 */
+		char buf[64];
+		ssize_t n = read(fd, buf, sizeof(buf));
+		if (n < 0 && errno != EINTR) {
+			/* Clear mask to signal start failure after reaping child */
+			wlr_log_errno(WLR_ERROR, "read from Xwayland display_fd failed");
+			mask = 0;
+		} else if (n <= 0 || buf[n-1] != '\n') {
+			/* Returning 1 here means recheck and call us again if required. */
+			return 1;
+		}
+	}
+
+	while (waitpid(server->pid, NULL, 0) < 0) {
+		if (errno == EINTR) {
+			continue;
+		}
+
+		/* If some application has installed a SIGCHLD handler, they
+		 * may race and waitpid() on our child, which will cause this
+		 * waitpid() to fail. We have a signal from the
+		 * notify pipe that things are ready, so this waitpid() is only
+		 * to prevent zombies, which will have already been reaped by
+		 * the application's SIGCHLD handler.
+		 */
+		if (errno == ECHILD) {
+			break;
+		}
+		wlr_log_errno(WLR_ERROR, "waitpid for Xwayland fork failed");
+		goto error;
+	}
+	/* Xwayland will only write on the fd once it has finished its
+	 * initial setup. Getting an event here without READABLE means
+	 * the server end failed.
+	 */
+	if (!(mask & WL_EVENT_READABLE)) {
+		assert(mask & WL_EVENT_HANGUP);
+		wlr_log(WLR_ERROR, "Xwayland startup failed, not setting up xwm");
+		goto error;
+	}
+	wlr_log(WLR_DEBUG, "Xserver is ready");
+
+	close(fd);
+	wl_event_source_remove(server->pipe_source);
+	server->pipe_source = NULL;
+	server->ready = true;
+
+	struct wlr_xwayland_server_ready_event event = {
+		.server = server,
+		.wm_fd = server->wm_fd[0],
+	};
+	wl_signal_emit_mutable(&server->events.ready, &event);
+
+	/* We removed the source, so don't need recheck */
+	return 0;
+
+error:
+	/* clean up */
+	close(fd);
+	WLR_xwayland_server_c_server_finish_process(server);
+	WLR_xwayland_server_c_server_finish_display(server);
+	return 0;
+}
+
+static bool WLR_xwayland_server_c_server_start_display(struct wlr_xwayland_server *server,
+		struct wl_display *wl_display) {
+	server->display_destroy.notify = WLR_xwayland_server_c_handle_display_destroy;
+	wl_display_add_destroy_listener(wl_display, &server->display_destroy);
+
+	server->display = open_display_sockets(server->x_fd);
+	if (server->display < 0) {
+		WLR_xwayland_server_c_server_finish_display(server);
+		return false;
+	}
+
+	snprintf(server->display_name, sizeof(server->display_name),
+		":%d", server->display);
+	return true;
+}
+
+static bool WLR_xwayland_server_c_server_start(struct wlr_xwayland_server *server) {
+	if (socketpair(AF_UNIX, SOCK_STREAM, 0, server->wl_fd) != 0) {
+		wlr_log_errno(WLR_ERROR, "socketpair failed");
+		WLR_xwayland_server_c_server_finish_process(server);
+		return false;
+	}
+	if (!set_cloexec(server->wl_fd[0], true) ||
+			!set_cloexec(server->wl_fd[1], true)) {
+		wlr_log(WLR_ERROR, "Failed to set O_CLOEXEC on socket");
+		WLR_xwayland_server_c_server_finish_process(server);
+		return false;
+	}
+	if (server->options.enable_wm) {
+		if (socketpair(AF_UNIX, SOCK_STREAM, 0, server->wm_fd) != 0) {
+			wlr_log_errno(WLR_ERROR, "socketpair failed");
+			WLR_xwayland_server_c_server_finish_process(server);
+			return false;
+		}
+		if (!set_cloexec(server->wm_fd[0], true) ||
+				!set_cloexec(server->wm_fd[1], true)) {
+			wlr_log(WLR_ERROR, "Failed to set O_CLOEXEC on socket");
+			WLR_xwayland_server_c_server_finish_process(server);
+			return false;
+		}
+	}
+
+	server->server_start = time(NULL);
+
+	server->client = wl_client_create(server->wl_display, server->wl_fd[0]);
+	if (!server->client) {
+		wlr_log_errno(WLR_ERROR, "wl_client_create failed");
+		WLR_xwayland_server_c_server_finish_process(server);
+		return false;
+	}
+
+	server->wl_fd[0] = -1; /* not ours anymore */
+
+	server->client_destroy.notify = WLR_xwayland_server_c_handle_client_destroy;
+	wl_client_add_destroy_listener(server->client, &server->client_destroy);
+
+	int notify_fd[2];
+	if (pipe(notify_fd) == -1) {
+		wlr_log_errno(WLR_ERROR, "pipe failed");
+		WLR_xwayland_server_c_server_finish_process(server);
+		return false;
+	}
+	if (!set_cloexec(notify_fd[0], true)) {
+		wlr_log(WLR_ERROR, "Failed to set CLOEXEC on FD");
+		close(notify_fd[0]);
+		close(notify_fd[1]);
+		WLR_xwayland_server_c_server_finish_process(server);
+		return false;
+	}
+
+	struct wl_event_loop *loop = wl_display_get_event_loop(server->wl_display);
+	server->pipe_source = wl_event_loop_add_fd(loop, notify_fd[0],
+		WL_EVENT_READABLE, WLR_xwayland_server_c_xserver_handle_ready, server);
+
+	wl_signal_emit_mutable(&server->events.start, NULL);
+
+	server->pid = fork();
+	if (server->pid < 0) {
+		wlr_log_errno(WLR_ERROR, "fork failed");
+		close(notify_fd[0]);
+		close(notify_fd[1]);
+		WLR_xwayland_server_c_server_finish_process(server);
+		return false;
+	} else if (server->pid == 0) {
+		pid_t pid = fork();
+		if (pid < 0) {
+			wlr_log_errno(WLR_ERROR, "second fork failed");
+			_exit(EXIT_FAILURE);
+		} else if (pid == 0) {
+			WLR_xwayland_server_c_exec_xwayland(server, notify_fd[1]);
+		}
+
+		_exit(EXIT_SUCCESS);
+	}
+
+	/* close child fds */
+	/* remain managing x sockets for lazy start */
+	close(notify_fd[1]);
+	close(server->wl_fd[1]);
+	WLR_xwayland_server_c_safe_close(server->wm_fd[1]);
+	server->wl_fd[1] = server->wm_fd[1] = -1;
+
+	return true;
+}
+
+static int WLR_xwayland_server_c_xwayland_socket_connected(int fd, uint32_t mask, void *data) {
+	struct wlr_xwayland_server *server = data;
+
+	wl_event_source_remove(server->x_fd_read_event[0]);
+	wl_event_source_remove(server->x_fd_read_event[1]);
+	server->x_fd_read_event[0] = server->x_fd_read_event[1] = NULL;
+
+	WLR_xwayland_server_c_server_start(server);
+
+	return 0;
+}
+
+static bool WLR_xwayland_server_c_server_start_lazy(struct wlr_xwayland_server *server) {
+	struct wl_event_loop *loop = wl_display_get_event_loop(server->wl_display);
+
+	if (!(server->x_fd_read_event[0] = wl_event_loop_add_fd(loop, server->x_fd[0],
+				WL_EVENT_READABLE, WLR_xwayland_server_c_xwayland_socket_connected, server))) {
+		return false;
+	}
+
+	if (!(server->x_fd_read_event[1] = wl_event_loop_add_fd(loop, server->x_fd[1],
+				WL_EVENT_READABLE, WLR_xwayland_server_c_xwayland_socket_connected, server))) {
+		wl_event_source_remove(server->x_fd_read_event[0]);
+		server->x_fd_read_event[0] = NULL;
+		return false;
+	}
+
+	return true;
+}
+
+static void WLR_xwayland_server_c_handle_idle(void *data) {
+	struct wlr_xwayland_server *server = data;
+	server->idle_source = NULL;
+	WLR_xwayland_server_c_server_start(server);
+}
+
+void wlr_xwayland_server_destroy(struct wlr_xwayland_server *server) {
+	if (!server) {
+		return;
+	}
+
+	if (server->idle_source != NULL) {
+		wl_event_source_remove(server->idle_source);
+	}
+	WLR_xwayland_server_c_server_finish_process(server);
+	WLR_xwayland_server_c_server_finish_display(server);
+
+	wl_signal_emit_mutable(&server->events.destroy, NULL);
+
+	assert(wl_list_empty(&server->events.start.listener_list));
+	assert(wl_list_empty(&server->events.ready.listener_list));
+	assert(wl_list_empty(&server->events.destroy.listener_list));
+
+	free(server);
+}
+
+struct wlr_xwayland_server *wlr_xwayland_server_create(
+		struct wl_display *wl_display,
+		struct wlr_xwayland_server_options *options) {
+	if (!getenv("WLR_XWAYLAND") && access(XWAYLAND_PATH, X_OK) != 0) {
+		wlr_log(WLR_ERROR, "Cannot find Xwayland binary \"%s\"", XWAYLAND_PATH);
+		return NULL;
+	}
+
+	struct wlr_xwayland_server *server = calloc(1, sizeof(*server));
+	if (!server) {
+		return NULL;
+	}
+
+	server->wl_display = wl_display;
+	server->options = *options;
+
+#if !HAVE_XWAYLAND_TERMINATE_DELAY
+	server->options.terminate_delay = 0;
+#endif
+
+	server->x_fd[0] = server->x_fd[1] = -1;
+	server->wl_fd[0] = server->wl_fd[1] = -1;
+	server->wm_fd[0] = server->wm_fd[1] = -1;
+
+	wl_signal_init(&server->events.start);
+	wl_signal_init(&server->events.ready);
+	wl_signal_init(&server->events.destroy);
+
+	if (!WLR_xwayland_server_c_server_start_display(server, wl_display)) {
+		goto error_alloc;
+	}
+
+	if (server->options.lazy) {
+		if (!WLR_xwayland_server_c_server_start_lazy(server)) {
+			goto error_display;
+		}
+	} else {
+		struct wl_event_loop *loop = wl_display_get_event_loop(wl_display);
+		server->idle_source = wl_event_loop_add_idle(loop, WLR_xwayland_server_c_handle_idle, server);
+		if (server->idle_source == NULL) {
+			goto error_display;
+		}
+	}
+
+	return server;
+
+error_display:
+	WLR_xwayland_server_c_server_finish_display(server);
+error_alloc:
+	free(server);
+	return NULL;
+}
+
+
+#endif /* WLR_HAS_XWAYLAND */
+#if WLR_HAS_XWAYLAND
+/* ===== source: xwayland/shell.c ===== */
+#include <assert.h>
+#include <stdlib.h>
+
+
+#define SHELL_VERSION 1
+
+static void WLR_xwayland_shell_c_destroy_resource(struct wl_client *client,
+		struct wl_resource *resource) {
+	wl_resource_destroy(resource);
+}
+
+static const struct xwayland_shell_v1_interface WLR_xwayland_shell_c_shell_impl;
+static const struct xwayland_surface_v1_interface WLR_xwayland_shell_c_xwl_surface_impl;
+
+static void WLR_xwayland_shell_c_xwl_surface_destroy(struct wlr_xwayland_surface_v1 *xwl_surface) {
+	wl_list_remove(&xwl_surface->link);
+	wl_resource_set_user_data(xwl_surface->resource, NULL); // make inert
+	free(xwl_surface);
+}
+
+/**
+ * Get a struct wlr_xwayland_shell_v1 from a resource.
+ */
+static struct wlr_xwayland_shell_v1 *WLR_xwayland_shell_c_shell_from_resource(
+		struct wl_resource *resource) {
+	assert(wl_resource_instance_of(resource,
+		&xwayland_shell_v1_interface, &WLR_xwayland_shell_c_shell_impl));
+	return wl_resource_get_user_data(resource);
+}
+
+/**
+ * Get a struct wlr_xwayland_surface_v1 from a resource.
+ *
+ * Returns NULL if the Xwayland surface is inert.
+ */
+static struct wlr_xwayland_surface_v1 *WLR_xwayland_shell_c_xwl_surface_from_resource(
+		struct wl_resource *resource) {
+	assert(wl_resource_instance_of(resource,
+		&xwayland_surface_v1_interface, &WLR_xwayland_shell_c_xwl_surface_impl));
+	return wl_resource_get_user_data(resource);
+}
+
+static void WLR_xwayland_shell_c_xwl_surface_role_commit(struct wlr_surface *surface) {
+	struct wlr_xwayland_surface_v1 *xwl_surface = WLR_xwayland_shell_c_xwl_surface_from_resource(surface->role_resource);
+	if (xwl_surface == NULL) {
+		return;
+	}
+
+	if (xwl_surface->serial != 0 && !xwl_surface->added) {
+		xwl_surface->added = true;
+		wl_signal_emit_mutable(&xwl_surface->shell->events.new_surface,
+			xwl_surface);
+	}
+}
+
+static void WLR_xwayland_shell_c_xwl_surface_role_destroy(struct wlr_surface *surface) {
+	struct wlr_xwayland_surface_v1 *xwl_surface = WLR_xwayland_shell_c_xwl_surface_from_resource(surface->role_resource);
+	if (xwl_surface == NULL) {
+		return;
+	}
+
+	WLR_xwayland_shell_c_xwl_surface_destroy(xwl_surface);
+}
+
+static const struct wlr_surface_role WLR_xwayland_shell_c_xwl_surface_role = {
+	.name = "xwayland_surface_v1",
+	.commit = WLR_xwayland_shell_c_xwl_surface_role_commit,
+	.destroy = WLR_xwayland_shell_c_xwl_surface_role_destroy,
+};
+
+static void WLR_xwayland_shell_c_xwl_surface_handle_set_serial(struct wl_client *client,
+		struct wl_resource *resource, uint32_t serial_lo, uint32_t serial_hi) {
+	struct wlr_xwayland_surface_v1 *xwl_surface =
+		WLR_xwayland_shell_c_xwl_surface_from_resource(resource);
+	if (xwl_surface == NULL) {
+		return;
+	}
+
+	if (xwl_surface->serial != 0) {
+		wl_resource_post_error(resource,
+			XWAYLAND_SURFACE_V1_ERROR_ALREADY_ASSOCIATED,
+			"xwayland_surface_v1 is already associated with another X11 serial");
+		return;
+	}
+
+	xwl_surface->serial = ((uint64_t)serial_hi << 32) | serial_lo;
+}
+
+static const struct xwayland_surface_v1_interface WLR_xwayland_shell_c_xwl_surface_impl = {
+	.destroy = WLR_xwayland_shell_c_destroy_resource,
+	.set_serial = WLR_xwayland_shell_c_xwl_surface_handle_set_serial,
+};
+
+static void WLR_xwayland_shell_c_shell_handle_get_xwayland_surface(struct wl_client *client,
+		struct wl_resource *shell_resource, uint32_t id,
+		struct wl_resource *surface_resource) {
+	struct wlr_xwayland_shell_v1 *shell = WLR_xwayland_shell_c_shell_from_resource(shell_resource);
+	struct wlr_surface *surface = wlr_surface_from_resource(surface_resource);
+
+	struct wlr_xwayland_surface_v1 *xwl_surface = calloc(1, sizeof(*xwl_surface));
+	if (xwl_surface == NULL) {
+		wl_client_post_no_memory(client);
+		return;
+	}
+
+	if (!wlr_surface_set_role(surface, &WLR_xwayland_shell_c_xwl_surface_role,
+			shell_resource, XWAYLAND_SHELL_V1_ERROR_ROLE)) {
+		free(xwl_surface);
+		return;
+	}
+
+	xwl_surface->surface = surface;
+	xwl_surface->shell = shell;
+
+	uint32_t version = wl_resource_get_version(shell_resource);
+	xwl_surface->resource = wl_resource_create(client,
+		&xwayland_surface_v1_interface, version, id);
+	if (xwl_surface->resource == NULL) {
+		free(xwl_surface);
+		wl_client_post_no_memory(client);
+		return;
+	}
+	wl_resource_set_implementation(xwl_surface->resource, &WLR_xwayland_shell_c_xwl_surface_impl,
+		xwl_surface, NULL);
+
+	wl_list_insert(&shell->surfaces, &xwl_surface->link);
+
+	wlr_surface_set_role_object(surface, xwl_surface->resource);
+}
+
+static const struct xwayland_shell_v1_interface WLR_xwayland_shell_c_shell_impl = {
+	.destroy = WLR_xwayland_shell_c_destroy_resource,
+	.get_xwayland_surface = WLR_xwayland_shell_c_shell_handle_get_xwayland_surface,
+};
+
+static void WLR_xwayland_shell_c_shell_bind(struct wl_client *client, void *data, uint32_t version,
+		uint32_t id) {
+	struct wlr_xwayland_shell_v1 *shell = data;
+
+	if (client != shell->client) {
+		wl_client_post_implementation_error(client,
+			"Permission denied to bind to %s", xwayland_shell_v1_interface.name);
+		return;
+	}
+
+	struct wl_resource *resource = wl_resource_create(client,
+		&xwayland_shell_v1_interface, version, id);
+	if (resource == NULL) {
+		wl_client_post_no_memory(client);
+		return;
+	}
+	wl_resource_set_implementation(resource, &WLR_xwayland_shell_c_shell_impl, shell, NULL);
+}
+
+static void WLR_xwayland_shell_c_handle_display_destroy(struct wl_listener *listener, void *data) {
+	struct wlr_xwayland_shell_v1 *shell =
+		wl_container_of(listener, shell, display_destroy);
+	wlr_xwayland_shell_v1_destroy(shell);
+}
+
+struct wlr_xwayland_shell_v1 *wlr_xwayland_shell_v1_create(
+		struct wl_display *display, uint32_t version) {
+	assert(version <= SHELL_VERSION);
+
+	struct wlr_xwayland_shell_v1 *shell = calloc(1, sizeof(*shell));
+	if (shell == NULL) {
+		return NULL;
+	}
+
+	shell->global = wl_global_create(display, &xwayland_shell_v1_interface,
+		version, shell, WLR_xwayland_shell_c_shell_bind);
+	if (shell->global == NULL) {
+		free(shell);
+		return NULL;
+	}
+
+	wl_list_init(&shell->surfaces);
+
+	wl_signal_init(&shell->events.new_surface);
+	wl_signal_init(&shell->events.destroy);
+
+	shell->display_destroy.notify = WLR_xwayland_shell_c_handle_display_destroy;
+	wl_display_add_destroy_listener(display, &shell->display_destroy);
+
+	wl_list_init(&shell->client_destroy.link);
+
+	return shell;
+}
+
+void wlr_xwayland_shell_v1_destroy(struct wlr_xwayland_shell_v1 *shell) {
+	if (shell == NULL) {
+		return;
+	}
+
+	wl_signal_emit_mutable(&shell->events.destroy, NULL);
+
+	assert(wl_list_empty(&shell->events.new_surface.listener_list));
+	assert(wl_list_empty(&shell->events.destroy.listener_list));
+
+	struct wlr_xwayland_surface_v1 *xwl_surface, *tmp;
+	wl_list_for_each_safe(xwl_surface, tmp, &shell->surfaces, link) {
+		WLR_xwayland_shell_c_xwl_surface_destroy(xwl_surface);
+	}
+
+	wl_list_remove(&shell->display_destroy.link);
+	wl_list_remove(&shell->client_destroy.link);
+	wl_global_destroy(shell->global);
+	free(shell);
+}
+
+static void WLR_xwayland_shell_c_shell_handle_client_destroy(struct wl_listener *listener, void *data) {
+	struct wlr_xwayland_shell_v1 *shell =
+		wl_container_of(listener, shell, client_destroy);
+	wlr_xwayland_shell_v1_set_client(shell, NULL);
+}
+
+void wlr_xwayland_shell_v1_set_client(struct wlr_xwayland_shell_v1 *shell,
+		struct wl_client *client) {
+	wl_list_remove(&shell->client_destroy.link);
+	shell->client = client;
+	if (client != NULL) {
+		shell->client_destroy.notify = WLR_xwayland_shell_c_shell_handle_client_destroy;
+		wl_client_add_destroy_listener(client, &shell->client_destroy);
+	} else {
+		wl_list_init(&shell->client_destroy.link);
+	}
+}
+
+struct wlr_surface *wlr_xwayland_shell_v1_surface_from_serial(
+		struct wlr_xwayland_shell_v1 *shell, uint64_t serial) {
+	struct wlr_xwayland_surface_v1 *xwl_surface;
+	wl_list_for_each(xwl_surface, &shell->surfaces, link) {
+		if (xwl_surface->serial == serial) {
+			return xwl_surface->surface;
+		}
+	}
+	return NULL;
+}
+
+
+#endif /* WLR_HAS_XWAYLAND */
+#if WLR_HAS_XWAYLAND
+/* ===== source: xwayland/sockets.c ===== */
+#include <errno.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <sys/un.h>
+#include <unistd.h>
+
+static const char WLR_xwayland_sockets_c_lock_fmt[] = "/tmp/.X%d-lock";
+static const char WLR_xwayland_sockets_c_socket_dir[] = "/tmp/.X11-unix";
+static const char WLR_xwayland_sockets_c_socket_fmt[] = "/tmp/.X11-unix/X%d";
+#ifndef __linux__
+static const char WLR_xwayland_sockets_c_socket_fmt2[] = "/tmp/.X11-unix/X%d_";
+#endif
+
+static int WLR_xwayland_sockets_c_open_socket(struct sockaddr_un *addr, size_t path_size) {
+	int fd, rc;
+	socklen_t size = offsetof(struct sockaddr_un, sun_path) + path_size + 1;
+
+	fd = socket(AF_UNIX, SOCK_STREAM, 0);
+	if (fd < 0) {
+		wlr_log_errno(WLR_ERROR, "Failed to create socket %c%s",
+			addr->sun_path[0] ? addr->sun_path[0] : '@',
+			addr->sun_path + 1);
+		return -1;
+	}
+	if (!set_cloexec(fd, true)) {
+		close(fd);
+		return -1;
+	}
+
+	if (addr->sun_path[0]) {
+		unlink(addr->sun_path);
+	}
+	if (bind(fd, (struct sockaddr*)addr, size) < 0) {
+		rc = errno;
+		wlr_log_errno(WLR_ERROR, "Failed to bind socket %c%s",
+			addr->sun_path[0] ? addr->sun_path[0] : '@',
+			addr->sun_path + 1);
+		goto cleanup;
+	}
+	if (listen(fd, 1) < 0) {
+		rc = errno;
+		wlr_log_errno(WLR_ERROR, "Failed to listen to socket %c%s",
+			addr->sun_path[0] ? addr->sun_path[0] : '@',
+			addr->sun_path + 1);
+		goto cleanup;
+	}
+
+	return fd;
+
+cleanup:
+	close(fd);
+	if (addr->sun_path[0]) {
+		unlink(addr->sun_path);
+	}
+	errno = rc;
+	return -1;
+}
+
+static bool WLR_xwayland_sockets_c_check_socket_dir(void) {
+	struct stat buf;
+
+	if (lstat(WLR_xwayland_sockets_c_socket_dir, &buf)) {
+		wlr_log_errno(WLR_ERROR, "Failed to stat %s", WLR_xwayland_sockets_c_socket_dir);
+		return false;
+	}
+	if (!(buf.st_mode & S_IFDIR)) {
+		wlr_log(WLR_ERROR, "%s is not a directory", WLR_xwayland_sockets_c_socket_dir);
+		return false;
+	}
+	if (!((buf.st_uid == 0) || (buf.st_uid == getuid()))) {
+		wlr_log(WLR_ERROR, "%s not owned by root or us", WLR_xwayland_sockets_c_socket_dir);
+		return false;
+	}
+	if (!(buf.st_mode & S_ISVTX)) {
+		/* we can deal with no sticky bit... */
+		if ((buf.st_mode & (S_IWGRP | S_IWOTH))) {
+			/* but not if other users can mess with our sockets */
+			wlr_log(WLR_ERROR, "sticky bit not set on %s", WLR_xwayland_sockets_c_socket_dir);
+			return false;
+		}
+	}
+	return true;
+}
+
+static bool WLR_xwayland_sockets_c_open_sockets(int socks[2], int display) {
+	struct sockaddr_un addr = { .sun_family = AF_UNIX };
+	size_t path_size;
+
+	if (mkdir(WLR_xwayland_sockets_c_socket_dir, 0755) == 0) {
+		wlr_log(WLR_INFO, "Created %s ourselves -- other users will "
+			"be unable to create X11 UNIX sockets of their own",
+			WLR_xwayland_sockets_c_socket_dir);
+	} else if (errno != EEXIST) {
+		wlr_log_errno(WLR_ERROR, "Unable to mkdir %s", WLR_xwayland_sockets_c_socket_dir);
+		return false;
+	} else if (!WLR_xwayland_sockets_c_check_socket_dir()) {
+		return false;
+	}
+
+#ifdef __linux__
+	addr.sun_path[0] = 0;
+	path_size = snprintf(addr.sun_path + 1, sizeof(addr.sun_path) - 1, WLR_xwayland_sockets_c_socket_fmt, display);
+#else
+	path_size = snprintf(addr.sun_path, sizeof(addr.sun_path), WLR_xwayland_sockets_c_socket_fmt2, display);
+#endif
+	socks[0] = WLR_xwayland_sockets_c_open_socket(&addr, path_size);
+	if (socks[0] < 0) {
+		return false;
+	}
+
+	path_size = snprintf(addr.sun_path, sizeof(addr.sun_path), WLR_xwayland_sockets_c_socket_fmt, display);
+	socks[1] = WLR_xwayland_sockets_c_open_socket(&addr, path_size);
+	if (socks[1] < 0) {
+		close(socks[0]);
+		socks[0] = -1;
+		return false;
+	}
+
+	return true;
+}
+
+void unlink_display_sockets(int display) {
+	char sun_path[64];
+
+	snprintf(sun_path, sizeof(sun_path), WLR_xwayland_sockets_c_socket_fmt, display);
+	unlink(sun_path);
+
+#ifndef __linux__
+	snprintf(sun_path, sizeof(sun_path), WLR_xwayland_sockets_c_socket_fmt2, display);
+	unlink(sun_path);
+#endif
+
+	snprintf(sun_path, sizeof(sun_path), WLR_xwayland_sockets_c_lock_fmt, display);
+	unlink(sun_path);
+}
+
+int open_display_sockets(int socks[2]) {
+	int lock_fd, display;
+	char lock_name[64];
+
+	for (display = 0; display <= 32; display++) {
+		snprintf(lock_name, sizeof(lock_name), WLR_xwayland_sockets_c_lock_fmt, display);
+		if ((lock_fd = open(lock_name, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0444)) >= 0) {
+			if (!WLR_xwayland_sockets_c_open_sockets(socks, display)) {
+				unlink(lock_name);
+				close(lock_fd);
+				continue;
+			}
+			char pid[12];
+			snprintf(pid, sizeof(pid), "%10d", getpid());
+			if (write(lock_fd, pid, sizeof(pid) - 1) != sizeof(pid) - 1) {
+				unlink(lock_name);
+				close(lock_fd);
+				continue;
+			}
+			close(lock_fd);
+			break;
+		}
+
+		if ((lock_fd = open(lock_name, O_RDONLY | O_CLOEXEC)) < 0) {
+			continue;
+		}
+
+		char pid[12] = { 0 }, *end_pid;
+		ssize_t bytes = read(lock_fd, pid, sizeof(pid) - 1);
+		close(lock_fd);
+
+		if (bytes != sizeof(pid) - 1) {
+			continue;
+		}
+		long int read_pid;
+		read_pid = strtol(pid, &end_pid, 10);
+		if (read_pid < 0 || read_pid > INT32_MAX || end_pid != pid + sizeof(pid) - 2) {
+			continue;
+		}
+		errno = 0;
+		if (kill((pid_t)read_pid, 0) != 0 && errno == ESRCH) {
+			if (unlink(lock_name) != 0) {
+				continue;
+			}
+			// retry
+			display--;
+			continue;
+		}
+	}
+
+	if (display > 32) {
+		wlr_log(WLR_ERROR, "No display available in the first 33");
+		return -1;
+	}
+
+	return display;
+}
+
+
+#endif /* WLR_HAS_XWAYLAND */
+#if WLR_HAS_XWAYLAND
+/* ===== source: xwayland/xwayland.c ===== */
+#include <assert.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <stdlib.h>
+#include <sys/socket.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+
+static void WLR_xwayland_xwayland_c_handle_server_destroy(struct wl_listener *listener, void *data) {
+	struct wlr_xwayland *xwayland =
+		wl_container_of(listener, xwayland, server_destroy);
+	// Server is being destroyed so avoid destroying it once again.
+	xwayland->server = NULL;
+	wlr_xwayland_destroy(xwayland);
+}
+
+static void WLR_xwayland_xwayland_c_handle_server_start(struct wl_listener *listener, void *data) {
+	struct wlr_xwayland *xwayland =
+		wl_container_of(listener, xwayland, server_start);
+	if (xwayland->shell_v1 != NULL) {
+		wlr_xwayland_shell_v1_set_client(xwayland->shell_v1, xwayland->server->client);
+	}
+}
+
+static void WLR_xwayland_xwayland_c_xwayland_mark_ready(struct wlr_xwayland *xwayland) {
+	assert(xwayland->server->wm_fd[0] >= 0);
+	xwayland->xwm = xwm_create(xwayland, xwayland->server->wm_fd[0]);
+	// xwm_create takes ownership of wm_fd[0] under all circumstances
+	xwayland->server->wm_fd[0] = -1;
+
+	if (!xwayland->xwm) {
+		return;
+	}
+
+	if (xwayland->seat) {
+		xwm_set_seat(xwayland->xwm, xwayland->seat);
+	}
+
+	if (xwayland->cursor_buffer != NULL) {
+		xwm_set_cursor(xwayland->xwm, xwayland->cursor_buffer,
+			xwayland->cursor_hotspot.x, xwayland->cursor_hotspot.y);
+	}
+
+	wl_signal_emit_mutable(&xwayland->events.ready, NULL);
+}
+
+static void WLR_xwayland_xwayland_c_handle_server_ready(struct wl_listener *listener, void *data) {
+	struct wlr_xwayland *xwayland =
+		wl_container_of(listener, xwayland, server_ready);
+	WLR_xwayland_xwayland_c_xwayland_mark_ready(xwayland);
+}
+
+static void WLR_xwayland_xwayland_c_handle_shell_destroy(struct wl_listener *listener, void *data) {
+	struct wlr_xwayland *xwayland =
+		wl_container_of(listener, xwayland, shell_destroy);
+	xwayland->shell_v1 = NULL;
+	wl_list_remove(&xwayland->shell_destroy.link);
+	// Will remove this list in handle_shell_destroy().
+	// This ensures the link is always initialized and
+	// avoids the need to keep check conditions in sync.
+	wl_list_init(&xwayland->shell_destroy.link);
+}
+
+void wlr_xwayland_destroy(struct wlr_xwayland *xwayland) {
+	if (!xwayland) {
+		return;
+	}
+
+	wl_signal_emit_mutable(&xwayland->events.destroy, NULL);
+
+	assert(wl_list_empty(&xwayland->events.destroy.listener_list));
+	assert(wl_list_empty(&xwayland->events.new_surface.listener_list));
+	assert(wl_list_empty(&xwayland->events.ready.listener_list));
+	assert(wl_list_empty(&xwayland->events.remove_startup_info.listener_list));
+
+	wl_list_remove(&xwayland->server_destroy.link);
+	wl_list_remove(&xwayland->server_start.link);
+	wl_list_remove(&xwayland->server_ready.link);
+	wl_list_remove(&xwayland->shell_destroy.link);
+	wlr_buffer_unlock(xwayland->cursor_buffer);
+
+	wlr_xwayland_set_seat(xwayland, NULL);
+	if (xwayland->own_server) {
+		wlr_xwayland_server_destroy(xwayland->server);
+	}
+	xwayland->server = NULL;
+	wlr_xwayland_shell_v1_destroy(xwayland->shell_v1);
+	xwm_destroy(xwayland->xwm);
+	free(xwayland);
+}
+
+struct wlr_xwayland *wlr_xwayland_create_with_server(struct wl_display *wl_display,
+		struct wlr_compositor *compositor, struct wlr_xwayland_server *server) {
+	struct wlr_xwayland *xwayland = calloc(1, sizeof(*xwayland));
+	if (!xwayland) {
+		return NULL;
+	}
+
+	xwayland->wl_display = wl_display;
+	xwayland->compositor = compositor;
+
+	wl_signal_init(&xwayland->events.destroy);
+	wl_signal_init(&xwayland->events.new_surface);
+	wl_signal_init(&xwayland->events.ready);
+	wl_signal_init(&xwayland->events.remove_startup_info);
+
+	xwayland->server = server;
+	xwayland->display_name = xwayland->server->display_name;
+
+	xwayland->server_destroy.notify = WLR_xwayland_xwayland_c_handle_server_destroy;
+	wl_signal_add(&xwayland->server->events.destroy, &xwayland->server_destroy);
+
+	xwayland->server_start.notify = WLR_xwayland_xwayland_c_handle_server_start;
+	wl_signal_add(&xwayland->server->events.start, &xwayland->server_start);
+
+	xwayland->server_ready.notify = WLR_xwayland_xwayland_c_handle_server_ready;
+	wl_signal_add(&xwayland->server->events.ready, &xwayland->server_ready);
+
+	wl_list_init(&xwayland->shell_destroy.link);
+
+	if (server->ready) {
+		WLR_xwayland_xwayland_c_xwayland_mark_ready(xwayland);
+	}
+
+	return xwayland;
+}
+
+struct wlr_xwayland *wlr_xwayland_create(struct wl_display *wl_display,
+		struct wlr_compositor *compositor, bool lazy) {
+	struct wlr_xwayland_shell_v1 *shell_v1 = wlr_xwayland_shell_v1_create(wl_display, 1);
+	if (shell_v1 == NULL) {
+		return NULL;
+	}
+
+	struct wlr_xwayland_server_options options = {
+		.lazy = lazy,
+		.enable_wm = true,
+		.terminate_delay = lazy ? 10 : 0,
+	};
+	struct wlr_xwayland_server *server = wlr_xwayland_server_create(wl_display, &options);
+	if (server == NULL) {
+		goto error_shell_v1;
+	}
+
+	struct wlr_xwayland *xwayland = wlr_xwayland_create_with_server(wl_display, compositor, server);
+	if (xwayland == NULL) {
+		goto error_server;
+	}
+
+	xwayland->shell_v1 = shell_v1;
+	xwayland->own_server = true;
+
+	xwayland->shell_destroy.notify = WLR_xwayland_xwayland_c_handle_shell_destroy;
+	wl_signal_add(&xwayland->shell_v1->events.destroy, &xwayland->shell_destroy);
+
+	return xwayland;
+
+error_server:
+	wlr_xwayland_server_destroy(server);
+error_shell_v1:
+	wlr_xwayland_shell_v1_destroy(shell_v1);
+	return NULL;
+}
+
+void wlr_xwayland_set_cursor(struct wlr_xwayland *xwayland,
+		struct wlr_buffer *buffer, int32_t hotspot_x, int32_t hotspot_y) {
+	if (xwayland->xwm != NULL) {
+		xwm_set_cursor(xwayland->xwm, buffer, hotspot_x, hotspot_y);
+		return;
+	}
+
+	wlr_buffer_unlock(xwayland->cursor_buffer);
+	xwayland->cursor_buffer = wlr_buffer_lock(buffer);
+	xwayland->cursor_hotspot.x = hotspot_x;
+	xwayland->cursor_hotspot.y = hotspot_y;
+}
+
+static void WLR_xwayland_xwayland_c_xwayland_handle_seat_destroy(struct wl_listener *listener,
+		void *data) {
+	struct wlr_xwayland *xwayland =
+		wl_container_of(listener, xwayland, seat_destroy);
+
+	wlr_xwayland_set_seat(xwayland, NULL);
+}
+
+void wlr_xwayland_set_seat(struct wlr_xwayland *xwayland,
+		struct wlr_seat *seat) {
+	if (xwayland->seat) {
+		wl_list_remove(&xwayland->seat_destroy.link);
+	}
+
+	xwayland->seat = seat;
+
+	if (xwayland->xwm) {
+		xwm_set_seat(xwayland->xwm, seat);
+	}
+
+	if (seat == NULL) {
+		return;
+	}
+
+	xwayland->seat_destroy.notify = WLR_xwayland_xwayland_c_xwayland_handle_seat_destroy;
+	wl_signal_add(&seat->events.destroy, &xwayland->seat_destroy);
+}
+
+
+#endif /* WLR_HAS_XWAYLAND */
+#if WLR_HAS_XWAYLAND
+/* ===== source: xwayland/xwm.c ===== */
+#include <assert.h>
+#include <drm_fourcc.h>
+#include <poll.h>
+#include <stdlib.h>
+#include <unistd.h>
+#include <xcb/composite.h>
+#include <xcb/render.h>
+#include <xcb/res.h>
+#include <xcb/shape.h>
+#include <xcb/xfixes.h>
+
+static const char *const WLR_xwayland_xwm_c_atom_map[ATOM_LAST] = {
+	[WL_SURFACE_ID] = "WL_SURFACE_ID",
+	[WL_SURFACE_SERIAL] = "WL_SURFACE_SERIAL",
+	[WM_DELETE_WINDOW] = "WM_DELETE_WINDOW",
+	[WM_PROTOCOLS] = "WM_PROTOCOLS",
+	[WM_HINTS] = "WM_HINTS",
+	[WM_NORMAL_HINTS] = "WM_NORMAL_HINTS",
+	[WM_SIZE_HINTS] = "WM_SIZE_HINTS",
+	[WM_WINDOW_ROLE] = "WM_WINDOW_ROLE",
+	[MOTIF_WM_HINTS] = "_MOTIF_WM_HINTS",
+	[UTF8_STRING] = "UTF8_STRING",
+	[WM_S0] = "WM_S0",
+	[NET_SUPPORTED] = "_NET_SUPPORTED",
+	[NET_WM_CM_S0] = "_NET_WM_CM_S0",
+	[NET_WM_PID] = "_NET_WM_PID",
+	[NET_WM_NAME] = "_NET_WM_NAME",
+	[NET_WM_STATE] = "_NET_WM_STATE",
+	[NET_WM_STRUT_PARTIAL] = "_NET_WM_STRUT_PARTIAL",
+	[NET_WM_WINDOW_TYPE] = "_NET_WM_WINDOW_TYPE",
+	[NET_WM_ICON] = "_NET_WM_ICON",
+	[WM_TAKE_FOCUS] = "WM_TAKE_FOCUS",
+	[WINDOW] = "WINDOW",
+	[NET_ACTIVE_WINDOW] = "_NET_ACTIVE_WINDOW",
+	[NET_CLOSE_WINDOW] = "_NET_CLOSE_WINDOW",
+	[NET_WM_MOVERESIZE] = "_NET_WM_MOVERESIZE",
+	[NET_SUPPORTING_WM_CHECK] = "_NET_SUPPORTING_WM_CHECK",
+	[NET_WM_STATE_FOCUSED] = "_NET_WM_STATE_FOCUSED",
+	[NET_WM_STATE_MODAL] = "_NET_WM_STATE_MODAL",
+	[NET_WM_STATE_FULLSCREEN] = "_NET_WM_STATE_FULLSCREEN",
+	[NET_WM_STATE_MAXIMIZED_VERT] = "_NET_WM_STATE_MAXIMIZED_VERT",
+	[NET_WM_STATE_MAXIMIZED_HORZ] = "_NET_WM_STATE_MAXIMIZED_HORZ",
+	[NET_WM_STATE_HIDDEN] = "_NET_WM_STATE_HIDDEN",
+	[NET_WM_STATE_STICKY] = "_NET_WM_STATE_STICKY",
+	[NET_WM_STATE_SHADED] = "_NET_WM_STATE_SHADED",
+	[NET_WM_STATE_SKIP_TASKBAR] = "_NET_WM_STATE_SKIP_TASKBAR",
+	[NET_WM_STATE_SKIP_PAGER] = "_NET_WM_STATE_SKIP_PAGER",
+	[NET_WM_STATE_ABOVE] = "_NET_WM_STATE_ABOVE",
+	[NET_WM_STATE_BELOW] = "_NET_WM_STATE_BELOW",
+	[NET_WM_STATE_DEMANDS_ATTENTION] = "_NET_WM_STATE_DEMANDS_ATTENTION",
+	[NET_WM_PING] = "_NET_WM_PING",
+	[WM_CHANGE_STATE] = "WM_CHANGE_STATE",
+	[WM_STATE] = "WM_STATE",
+	[CLIPBOARD] = "CLIPBOARD",
+	[PRIMARY] = "PRIMARY",
+	[WL_SELECTION] = "_WL_SELECTION",
+	[TARGETS] = "TARGETS",
+	[CLIPBOARD_MANAGER] = "CLIPBOARD_MANAGER",
+	[INCR] = "INCR",
+	[TEXT] = "TEXT",
+	[TIMESTAMP] = "TIMESTAMP",
+	[DELETE] = "DELETE",
+	[NET_STARTUP_ID] = "_NET_STARTUP_ID",
+	[NET_STARTUP_INFO] = "_NET_STARTUP_INFO",
+	[NET_STARTUP_INFO_BEGIN] = "_NET_STARTUP_INFO_BEGIN",
+	[NET_WM_WINDOW_OPACITY] = "_NET_WM_WINDOW_OPACITY",
+	[NET_WM_WINDOW_TYPE_NORMAL] = "_NET_WM_WINDOW_TYPE_NORMAL",
+	[NET_WM_WINDOW_TYPE_UTILITY] = "_NET_WM_WINDOW_TYPE_UTILITY",
+	[NET_WM_WINDOW_TYPE_TOOLTIP] = "_NET_WM_WINDOW_TYPE_TOOLTIP",
+	[NET_WM_WINDOW_TYPE_DND] = "_NET_WM_WINDOW_TYPE_DND",
+	[NET_WM_WINDOW_TYPE_DROPDOWN_MENU] = "_NET_WM_WINDOW_TYPE_DROPDOWN_MENU",
+	[NET_WM_WINDOW_TYPE_POPUP_MENU] = "_NET_WM_WINDOW_TYPE_POPUP_MENU",
+	[NET_WM_WINDOW_TYPE_COMBO] = "_NET_WM_WINDOW_TYPE_COMBO",
+	[NET_WM_WINDOW_TYPE_MENU] = "_NET_WM_WINDOW_TYPE_MENU",
+	[NET_WM_WINDOW_TYPE_NOTIFICATION] = "_NET_WM_WINDOW_TYPE_NOTIFICATION",
+	[NET_WM_WINDOW_TYPE_SPLASH] = "_NET_WM_WINDOW_TYPE_SPLASH",
+	[NET_WM_WINDOW_TYPE_DESKTOP] = "_NET_WM_WINDOW_TYPE_DESKTOP",
+	[NET_WM_WINDOW_TYPE_DOCK] = "_NET_WM_WINDOW_TYPE_DOCK",
+	[NET_WM_WINDOW_TYPE_TOOLBAR] = "_NET_WM_WINDOW_TYPE_TOOLBAR",
+	[NET_WM_WINDOW_TYPE_DIALOG] = "_NET_WM_WINDOW_TYPE_DIALOG",
+	[DND_SELECTION] = "XdndSelection",
+	[DND_AWARE] = "XdndAware",
+	[DND_STATUS] = "XdndStatus",
+	[DND_POSITION] = "XdndPosition",
+	[DND_ENTER] = "XdndEnter",
+	[DND_LEAVE] = "XdndLeave",
+	[DND_DROP] = "XdndDrop",
+	[DND_FINISHED] = "XdndFinished",
+	[DND_PROXY] = "XdndProxy",
+	[DND_TYPE_LIST] = "XdndTypeList",
+	[DND_ACTION_MOVE] = "XdndActionMove",
+	[DND_ACTION_COPY] = "XdndActionCopy",
+	[DND_ACTION_ASK] = "XdndActionAsk",
+	[DND_ACTION_PRIVATE] = "XdndActionPrivate",
+	[NET_CLIENT_LIST] = "_NET_CLIENT_LIST",
+	[NET_CLIENT_LIST_STACKING] = "_NET_CLIENT_LIST_STACKING",
+	[NET_WORKAREA] = "_NET_WORKAREA",
+};
+
+#define STARTUP_INFO_REMOVE_PREFIX "remove: ID="
+struct pending_startup_id {
+	char *msg;
+	size_t len;
+	xcb_window_t window;
+	struct wl_list link;
+};
+
+static const struct wlr_addon_interface WLR_xwayland_xwm_c_surface_addon_impl;
+
+struct wlr_xwayland_surface *wlr_xwayland_surface_try_from_wlr_surface(
+		struct wlr_surface *surface) {
+	struct wlr_addon *addon = wlr_addon_find(&surface->addons, NULL, &WLR_xwayland_xwm_c_surface_addon_impl);
+	if (addon == NULL) {
+		return NULL;
+	}
+	struct wlr_xwayland_surface *xsurface = wl_container_of(addon, xsurface, surface_addon);
+	return xsurface;
+}
+
+// TODO: replace this with hash table?
+static struct wlr_xwayland_surface *WLR_xwayland_xwm_c_lookup_surface(struct wlr_xwm *xwm,
+		xcb_window_t window_id) {
+	struct wlr_xwayland_surface *surface;
+	wl_list_for_each(surface, &xwm->surfaces, link) {
+		if (surface->window_id == window_id) {
+			return surface;
+		}
+	}
+	return NULL;
+}
+
+void wlr_xwayland_surface_get_input_region(const struct wlr_xwayland_surface *xsurface,
+		pixman_region32_t *region) {
+	pixman_region32_copy(region, &xsurface->surface->input_region);
+	pixman_region32_intersect_rect(region, region, 0, 0,
+		xsurface->width, xsurface->height);
+	if (xsurface->has_input_shape) {
+		pixman_region32_intersect(region, region, &xsurface->input_shape);
+	}
+}
+
+bool wlr_xwayland_surface_point_accepts_input(
+		const struct wlr_xwayland_surface *xsurface, double sx, double sy) {
+	if (sx < 0 || sx >= xsurface->width ||
+			sy < 0 || sy >= xsurface->height ||
+			!wlr_surface_point_accepts_input(xsurface->surface, sx, sy)) {
+		return false;
+	}
+
+	return !xsurface->has_input_shape ||
+		pixman_region32_contains_point(&xsurface->input_shape,
+			floor(sx), floor(sy), NULL);
+}
+
+static bool WLR_xwayland_xwm_c_read_surface_shape_region(struct wlr_xwm *xwm,
+		xcb_shape_get_rectangles_cookie_t cookie, pixman_region32_t *region) {
+	xcb_shape_get_rectangles_reply_t *reply =
+		xcb_shape_get_rectangles_reply(xwm->xcb_conn, cookie, NULL);
+	if (reply == NULL) {
+		return false;
+	}
+
+	int len = xcb_shape_get_rectangles_rectangles_length(reply);
+	xcb_rectangle_t *rects = xcb_shape_get_rectangles_rectangles(reply);
+	for (int i = 0; i < len; i++) {
+		pixman_region32_union_rect(region, region, rects[i].x, rects[i].y,
+			rects[i].width, rects[i].height);
+	}
+
+	free(reply);
+	return true;
+}
+
+static void WLR_xwayland_xwm_c_read_surface_input_shape(struct wlr_xwm *xwm,
+		struct wlr_xwayland_surface *xsurface) {
+	if (!xwm->shape_input_supported) {
+		return;
+	}
+
+	pixman_region32_t bounding_region, input_region;
+	pixman_region32_init(&bounding_region);
+	pixman_region32_init(&input_region);
+
+	xcb_shape_get_rectangles_cookie_t bounding_cookie =
+		xcb_shape_get_rectangles(xwm->xcb_conn, xsurface->window_id,
+			XCB_SHAPE_SK_BOUNDING);
+	xcb_shape_get_rectangles_cookie_t input_cookie =
+		xcb_shape_get_rectangles(xwm->xcb_conn, xsurface->window_id,
+			XCB_SHAPE_SK_INPUT);
+
+	bool bounding_ok = WLR_xwayland_xwm_c_read_surface_shape_region(xwm, bounding_cookie,
+		&bounding_region);
+	bool input_ok = WLR_xwayland_xwm_c_read_surface_shape_region(xwm, input_cookie,
+		&input_region);
+	if (!bounding_ok || !input_ok) {
+		pixman_region32_fini(&input_region);
+		pixman_region32_fini(&bounding_region);
+		return;
+	}
+
+	// Per the Shape protocol, the effective input region is the intersection
+	// of the client input, default input and client bounding regions. This is
+	// only used for input handling; it does not affect rendering.
+	pixman_region32_intersect(&input_region, &input_region, &bounding_region);
+
+	pixman_region32_t full_region;
+	pixman_region32_init_rect(&full_region, 0, 0,
+		xsurface->width, xsurface->height);
+
+	bool has_input_shape = !pixman_region32_equal(&input_region, &full_region);
+	bool changed = xsurface->has_input_shape != has_input_shape ||
+		(has_input_shape &&
+			!pixman_region32_equal(&xsurface->input_shape, &input_region));
+
+	if (changed) {
+		xsurface->has_input_shape = has_input_shape;
+		if (has_input_shape) {
+			pixman_region32_copy(&xsurface->input_shape, &input_region);
+		} else {
+			pixman_region32_clear(&xsurface->input_shape);
+		}
+		wl_signal_emit_mutable(&xsurface->events.set_input_shape, NULL);
+	}
+
+	pixman_region32_fini(&full_region);
+	pixman_region32_fini(&input_region);
+	pixman_region32_fini(&bounding_region);
+}
+
+static int WLR_xwayland_xwm_c_xwayland_surface_handle_ping_timeout(void *data) {
+	struct wlr_xwayland_surface *surface = data;
+
+	wl_signal_emit_mutable(&surface->events.ping_timeout, NULL);
+	surface->pinging = false;
+	return 1;
+}
+
+static void WLR_xwayland_xwm_c_read_surface_client_id(struct wlr_xwm *xwm,
+		struct wlr_xwayland_surface *xsurface,
+		xcb_res_query_client_ids_cookie_t cookie) {
+	xcb_res_query_client_ids_reply_t *reply = xcb_res_query_client_ids_reply(
+		xwm->xcb_conn, cookie, NULL);
+	if (reply == NULL) {
+		return;
+	}
+
+	uint32_t *pid = NULL;
+	xcb_res_client_id_value_iterator_t iter =
+		xcb_res_query_client_ids_ids_iterator(reply);
+	while (iter.rem > 0) {
+		if (iter.data->spec.mask & XCB_RES_CLIENT_ID_MASK_LOCAL_CLIENT_PID &&
+				xcb_res_client_id_value_value_length(iter.data) > 0) {
+			pid = xcb_res_client_id_value_value(iter.data);
+			break;
+		}
+		xcb_res_client_id_value_next(&iter);
+	}
+	if (pid == NULL) {
+		free(reply);
+		return;
+	}
+	xsurface->pid = *pid;
+	free(reply);
+}
+
+static struct wlr_xwayland_surface *WLR_xwayland_xwm_c_xwayland_surface_create(
+		struct wlr_xwm *xwm, xcb_window_t window_id, int16_t x, int16_t y,
+		uint16_t width, uint16_t height, bool override_redirect) {
+	struct wlr_xwayland_surface *surface = calloc(1, sizeof(*surface));
+	if (!surface) {
+		wlr_log(WLR_ERROR, "Could not allocate wlr xwayland surface");
+		return NULL;
+	}
+
+	xcb_get_geometry_cookie_t geometry_cookie =
+		xcb_get_geometry(xwm->xcb_conn, window_id);
+
+	xcb_res_query_client_ids_cookie_t client_id_cookie = { 0 };
+	if (xwm->xres) {
+		xcb_res_client_id_spec_t spec = {
+			.client = window_id,
+			.mask = XCB_RES_CLIENT_ID_MASK_LOCAL_CLIENT_PID
+		};
+		client_id_cookie = xcb_res_query_client_ids(xwm->xcb_conn, 1, &spec);
+	}
+
+	uint32_t values[1];
+	values[0] =
+		XCB_EVENT_MASK_FOCUS_CHANGE |
+		XCB_EVENT_MASK_PROPERTY_CHANGE;
+	xcb_change_window_attributes(xwm->xcb_conn, window_id,
+		XCB_CW_EVENT_MASK, values);
+
+	surface->xwm = xwm;
+	surface->window_id = window_id;
+	surface->x = x;
+	surface->y = y;
+	surface->width = width;
+	surface->height = height;
+	surface->override_redirect = override_redirect;
+	surface->opacity = 1.0;
+	wl_list_init(&surface->children);
+	wl_list_init(&surface->stack_link);
+	wl_list_init(&surface->parent_link);
+	wl_list_init(&surface->unpaired_link);
+	pixman_region32_init(&surface->input_shape);
+
+	wl_signal_init(&surface->events.destroy);
+	wl_signal_init(&surface->events.request_configure);
+	wl_signal_init(&surface->events.request_move);
+	wl_signal_init(&surface->events.request_resize);
+	wl_signal_init(&surface->events.request_minimize);
+	wl_signal_init(&surface->events.request_maximize);
+	wl_signal_init(&surface->events.request_fullscreen);
+	wl_signal_init(&surface->events.request_activate);
+	wl_signal_init(&surface->events.request_close);
+	wl_signal_init(&surface->events.request_sticky);
+	wl_signal_init(&surface->events.request_shaded);
+	wl_signal_init(&surface->events.request_skip_taskbar);
+	wl_signal_init(&surface->events.request_skip_pager);
+	wl_signal_init(&surface->events.request_above);
+	wl_signal_init(&surface->events.request_below);
+	wl_signal_init(&surface->events.request_demands_attention);
+	wl_signal_init(&surface->events.associate);
+	wl_signal_init(&surface->events.dissociate);
+	wl_signal_init(&surface->events.set_class);
+	wl_signal_init(&surface->events.set_role);
+	wl_signal_init(&surface->events.set_title);
+	wl_signal_init(&surface->events.set_parent);
+	wl_signal_init(&surface->events.set_startup_id);
+	wl_signal_init(&surface->events.set_window_type);
+	wl_signal_init(&surface->events.set_hints);
+	wl_signal_init(&surface->events.set_size_hints);
+	wl_signal_init(&surface->events.set_decorations);
+	wl_signal_init(&surface->events.set_strut_partial);
+	wl_signal_init(&surface->events.set_override_redirect);
+	wl_signal_init(&surface->events.set_geometry);
+	wl_signal_init(&surface->events.set_opacity);
+	wl_signal_init(&surface->events.set_icon);
+	wl_signal_init(&surface->events.set_input_shape);
+	wl_signal_init(&surface->events.focus_in);
+	wl_signal_init(&surface->events.grab_focus);
+	wl_signal_init(&surface->events.map_request);
+	wl_signal_init(&surface->events.ping_timeout);
+
+	xcb_get_geometry_reply_t *geometry_reply =
+		xcb_get_geometry_reply(xwm->xcb_conn, geometry_cookie, NULL);
+	if (geometry_reply != NULL) {
+		surface->has_alpha = geometry_reply->depth == 32;
+	}
+	free(geometry_reply);
+
+	if (xwm->shape_input_supported) {
+		xcb_shape_select_input(xwm->xcb_conn, window_id, true);
+		WLR_xwayland_xwm_c_read_surface_input_shape(xwm, surface);
+	}
+
+	struct wl_display *display = xwm->xwayland->wl_display;
+	struct wl_event_loop *loop = wl_display_get_event_loop(display);
+	surface->ping_timer = wl_event_loop_add_timer(loop,
+		WLR_xwayland_xwm_c_xwayland_surface_handle_ping_timeout, surface);
+	if (surface->ping_timer == NULL) {
+		pixman_region32_fini(&surface->input_shape);
+		free(surface);
+		wlr_log(WLR_ERROR, "Could not add timer to event loop");
+		return NULL;
+	}
+
+	wl_list_insert(&xwm->surfaces, &surface->link);
+
+	if (xwm->xres) {
+		WLR_xwayland_xwm_c_read_surface_client_id(xwm, surface, client_id_cookie);
+	}
+
+	wl_signal_emit_mutable(&xwm->xwayland->events.new_surface, surface);
+
+	return surface;
+}
+
+static void WLR_xwayland_xwm_c_xwm_set_net_active_window(struct wlr_xwm *xwm,
+		xcb_window_t window) {
+	xcb_change_property(xwm->xcb_conn, XCB_PROP_MODE_REPLACE,
+			xwm->screen->root, xwm->atoms[NET_ACTIVE_WINDOW],
+			xwm->atoms[WINDOW], 32, 1, &window);
+}
+
+/*
+ * Wrapper for xcb_send_event, which ensures that the event data is 32 byte big.
+ */
+xcb_void_cookie_t xwm_send_event_with_size(xcb_connection_t *c,
+		uint8_t propagate, xcb_window_t destination,
+		uint32_t event_mask, const void *event, uint32_t length) {
+	if (length == 32) {
+		return xcb_send_event(c, propagate, destination, event_mask, event);
+	} else if (length < 32) {
+		char buf[32];
+		memcpy(buf, event, length);
+		memset(buf + length, 0, 32 - length);
+		return xcb_send_event(c, propagate, destination, event_mask, buf);
+	} else {
+		assert(false && "Event too long");
+	}
+}
+
+static void WLR_xwayland_xwm_c_xwm_send_wm_message(struct wlr_xwayland_surface *surface,
+		xcb_client_message_data_t *data, uint32_t event_mask) {
+	struct wlr_xwm *xwm = surface->xwm;
+
+	xcb_client_message_event_t event = {
+		.response_type = XCB_CLIENT_MESSAGE,
+		.format = 32,
+		.sequence = 0,
+		.window = surface->window_id,
+		.type = xwm->atoms[WM_PROTOCOLS],
+		.data = *data,
+	};
+
+	xwm_send_event_with_size(xwm->xcb_conn,
+		0, // propagate
+		surface->window_id,
+		event_mask,
+		&event,
+		sizeof(event));
+	xwm_schedule_flush(xwm);
+}
+
+static void WLR_xwayland_xwm_c_xwm_set_net_client_list(struct wlr_xwm *xwm) {
+	// FIXME: _NET_CLIENT_LIST is expected to be ordered by map time, but the
+	// order of surfaces in `xwm->surfaces` is by creation time. The order of
+	// windows _NET_CLIENT_LIST exposed by wlroots is wrong.
+
+	size_t mapped_surfaces = 0;
+	struct wlr_xwayland_surface *surface;
+	wl_list_for_each(surface, &xwm->surfaces, link) {
+		if (surface->surface != NULL && surface->surface->mapped) {
+			mapped_surfaces++;
+		}
+	}
+
+	xcb_window_t *windows = NULL;
+	if (mapped_surfaces > 0) {
+		windows = malloc(sizeof(*windows) * mapped_surfaces);
+		if (!windows) {
+			return;
+		}
+
+		size_t index = 0;
+		wl_list_for_each(surface, &xwm->surfaces, link) {
+			if (surface->surface != NULL && surface->surface->mapped) {
+				windows[index++] = surface->window_id;
+			}
+		}
+	}
+
+	xcb_change_property(xwm->xcb_conn, XCB_PROP_MODE_REPLACE,
+			xwm->screen->root, xwm->atoms[NET_CLIENT_LIST],
+			XCB_ATOM_WINDOW, 32, mapped_surfaces, windows);
+	free(windows);
+}
+
+static void WLR_xwayland_xwm_c_xwm_set_net_client_list_stacking(struct wlr_xwm *xwm) {
+	size_t num_surfaces = wl_list_length(&xwm->surfaces_in_stack_order);
+	xcb_window_t *windows = malloc(sizeof(xcb_window_t) * num_surfaces);
+	if (!windows) {
+		return;
+	}
+
+	size_t i = 0;
+	struct wlr_xwayland_surface *xsurface;
+	wl_list_for_each(xsurface, &xwm->surfaces_in_stack_order, stack_link) {
+		windows[i++] = xsurface->window_id;
+	}
+
+	xcb_change_property(xwm->xcb_conn, XCB_PROP_MODE_REPLACE, xwm->screen->root,
+			xwm->atoms[NET_CLIENT_LIST_STACKING], XCB_ATOM_WINDOW, 32, num_surfaces,
+			windows);
+	free(windows);
+}
+
+static void WLR_xwayland_xwm_c_xsurface_set_net_wm_state(struct wlr_xwayland_surface *xsurface);
+
+// Gives input (keyboard) focus to a window.
+// Normally followed by xwm_set_focused_window().
+static void WLR_xwayland_xwm_c_xwm_focus_window(struct wlr_xwm *xwm,
+		struct wlr_xwayland_surface *xsurface) {
+
+	// We handle cases where focus_surface == xsurface because we
+	// want to be able to deny FocusIn events.
+	if (!xsurface) {
+		// XCB_POINTER_ROOT is described in xcb documentation but isn't
+		// actually defined in the headers. It's distinct from XCB_NONE
+		// (which disables keyboard input entirely and causes issues
+		// with keyboard grabs for e.g. popups).
+		xcb_set_input_focus_checked(xwm->xcb_conn,
+			XCB_INPUT_FOCUS_POINTER_ROOT,
+			1L /*XCB_POINTER_ROOT*/, XCB_CURRENT_TIME);
+		return;
+	}
+
+	if (xsurface->override_redirect) {
+		return;
+	}
+
+	xcb_client_message_data_t message_data = { 0 };
+	message_data.data32[0] = xwm->atoms[WM_TAKE_FOCUS];
+	message_data.data32[1] = XCB_TIME_CURRENT_TIME;
+
+	if (xsurface->hints && !xsurface->hints->input) {
+		// if the surface doesn't allow the focus request, we will send him
+		// only the take focus event. It will get the focus by itself.
+		WLR_xwayland_xwm_c_xwm_send_wm_message(xsurface, &message_data, XCB_EVENT_MASK_NO_EVENT);
+	} else {
+		WLR_xwayland_xwm_c_xwm_send_wm_message(xsurface, &message_data, XCB_EVENT_MASK_SUBSTRUCTURE_REDIRECT);
+
+		xcb_void_cookie_t cookie = xcb_set_input_focus(xwm->xcb_conn,
+			XCB_INPUT_FOCUS_POINTER_ROOT, xsurface->window_id, XCB_CURRENT_TIME);
+		xwm->last_focus_seq = cookie.sequence;
+	}
+}
+
+// Updates _NET_ACTIVE_WINDOW and _NET_WM_STATE when focus changes.
+static void WLR_xwayland_xwm_c_xwm_set_focused_window(struct wlr_xwm *xwm,
+		struct wlr_xwayland_surface *xsurface) {
+	struct wlr_xwayland_surface *unfocus_surface = xwm->focus_surface;
+
+	if (xsurface && xsurface->override_redirect) {
+		return;
+	}
+
+	xwm->focus_surface = xsurface;
+	// cancel any pending focus offer
+	xwm->offered_focus = xsurface;
+
+	if (xsurface == unfocus_surface) {
+		return;
+	}
+
+	if (unfocus_surface) {
+		WLR_xwayland_xwm_c_xsurface_set_net_wm_state(unfocus_surface);
+	}
+
+	if (xsurface) {
+		WLR_xwayland_xwm_c_xsurface_set_net_wm_state(xsurface);
+		WLR_xwayland_xwm_c_xwm_set_net_active_window(xwm, xsurface->window_id);
+	} else {
+		WLR_xwayland_xwm_c_xwm_set_net_active_window(xwm, xwm->no_focus_window);
+	}
+}
+
+void wlr_xwayland_surface_offer_focus(struct wlr_xwayland_surface *xsurface) {
+	if (!xsurface || xsurface->override_redirect) {
+		return;
+	}
+
+	struct wlr_xwm *xwm = xsurface->xwm;
+	if (!xwm_atoms_contains(xwm, xsurface->protocols,
+			xsurface->protocols_len, WM_TAKE_FOCUS)) {
+		return;
+	}
+
+	xwm->offered_focus = xsurface;
+
+	xcb_client_message_data_t message_data = { 0 };
+	message_data.data32[0] = xwm->atoms[WM_TAKE_FOCUS];
+	message_data.data32[1] = XCB_TIME_CURRENT_TIME;
+	WLR_xwayland_xwm_c_xwm_send_wm_message(xsurface, &message_data, XCB_EVENT_MASK_NO_EVENT);
+
+	xcb_flush(xwm->xcb_conn);
+}
+
+static void WLR_xwayland_xwm_c_xwm_surface_activate(struct wlr_xwm *xwm,
+		struct wlr_xwayland_surface *xsurface) {
+	if (xsurface && xsurface->override_redirect) {
+		return;
+	}
+
+	if (xsurface != xwm->focus_surface && xsurface != xwm->offered_focus) {
+		WLR_xwayland_xwm_c_xwm_focus_window(xwm, xsurface);
+	}
+
+	WLR_xwayland_xwm_c_xwm_set_focused_window(xwm, xsurface);
+	xwm_schedule_flush(xwm);
+}
+
+static void WLR_xwayland_xwm_c_xsurface_set_net_wm_state(struct wlr_xwayland_surface *xsurface) {
+	struct wlr_xwm *xwm = xsurface->xwm;
+
+	// EWMH says _NET_WM_STATE should be unset if the window is withdrawn
+	if (xsurface->withdrawn) {
+		xcb_delete_property(xwm->xcb_conn,
+			xsurface->window_id,
+			xwm->atoms[NET_WM_STATE]);
+		return;
+	}
+
+	uint32_t property[13];
+	size_t i = 0;
+	if (xsurface->modal) {
+		property[i++] = xwm->atoms[NET_WM_STATE_MODAL];
+	}
+	if (xsurface->fullscreen) {
+		property[i++] = xwm->atoms[NET_WM_STATE_FULLSCREEN];
+	}
+	if (xsurface->maximized_vert) {
+		property[i++] = xwm->atoms[NET_WM_STATE_MAXIMIZED_VERT];
+	}
+	if (xsurface->maximized_horz) {
+		property[i++] = xwm->atoms[NET_WM_STATE_MAXIMIZED_HORZ];
+	}
+	if (xsurface->minimized) {
+		property[i++] = xwm->atoms[NET_WM_STATE_HIDDEN];
+	}
+	if (xsurface->sticky) {
+		property[i++] = xwm->atoms[NET_WM_STATE_STICKY];
+	}
+	if (xsurface->shaded) {
+		property[i++] = xwm->atoms[NET_WM_STATE_SHADED];
+	}
+	if (xsurface->skip_taskbar) {
+		property[i++] = xwm->atoms[NET_WM_STATE_SKIP_TASKBAR];
+	}
+	if (xsurface->skip_pager) {
+		property[i++] = xwm->atoms[NET_WM_STATE_SKIP_PAGER];
+	}
+	if (xsurface->above) {
+		property[i++] = xwm->atoms[NET_WM_STATE_ABOVE];
+	}
+	if (xsurface->below) {
+		property[i++] = xwm->atoms[NET_WM_STATE_BELOW];
+	}
+	if (xsurface->demands_attention) {
+		property[i++] = xwm->atoms[NET_WM_STATE_DEMANDS_ATTENTION];
+	}
+	if (xsurface == xwm->focus_surface) {
+		property[i++] = xwm->atoms[NET_WM_STATE_FOCUSED];
+	}
+	assert(i <= sizeof(property) / sizeof(property[0]));
+
+	xcb_change_property(xwm->xcb_conn,
+		XCB_PROP_MODE_REPLACE,
+		xsurface->window_id,
+		xwm->atoms[NET_WM_STATE],
+		XCB_ATOM_ATOM,
+		32, // format
+		i, property);
+}
+
+static void WLR_xwayland_xwm_c_xwayland_surface_dissociate(struct wlr_xwayland_surface *xsurface) {
+	if (xsurface->surface != NULL) {
+		wlr_surface_unmap(xsurface->surface);
+		wl_signal_emit_mutable(&xsurface->events.dissociate, NULL);
+
+		wl_list_remove(&xsurface->surface_commit.link);
+		wl_list_remove(&xsurface->surface_map.link);
+		wl_list_remove(&xsurface->surface_unmap.link);
+		wlr_addon_finish(&xsurface->surface_addon);
+		xsurface->surface = NULL;
+	}
+
+	// Make sure we're not on the unpaired surface list or we
+	// could be assigned a surface during surface creation that
+	// was mapped before this unmap request.
+	wl_list_remove(&xsurface->unpaired_link);
+	wl_list_init(&xsurface->unpaired_link);
+	xsurface->surface_id = 0;
+	xsurface->serial = 0;
+
+	wl_list_remove(&xsurface->stack_link);
+	wl_list_init(&xsurface->stack_link);
+	WLR_xwayland_xwm_c_xwm_set_net_client_list_stacking(xsurface->xwm);
+}
+
+static void WLR_xwayland_xwm_c_xwayland_surface_destroy(struct wlr_xwayland_surface *xsurface) {
+	WLR_xwayland_xwm_c_xwayland_surface_dissociate(xsurface);
+
+	wl_signal_emit_mutable(&xsurface->events.destroy, NULL);
+
+	assert(wl_list_empty(&xsurface->events.destroy.listener_list));
+	assert(wl_list_empty(&xsurface->events.request_configure.listener_list));
+	assert(wl_list_empty(&xsurface->events.request_move.listener_list));
+	assert(wl_list_empty(&xsurface->events.request_resize.listener_list));
+	assert(wl_list_empty(&xsurface->events.request_minimize.listener_list));
+	assert(wl_list_empty(&xsurface->events.request_maximize.listener_list));
+	assert(wl_list_empty(&xsurface->events.request_fullscreen.listener_list));
+	assert(wl_list_empty(&xsurface->events.request_activate.listener_list));
+	assert(wl_list_empty(&xsurface->events.request_close.listener_list));
+	assert(wl_list_empty(&xsurface->events.request_sticky.listener_list));
+	assert(wl_list_empty(&xsurface->events.request_shaded.listener_list));
+	assert(wl_list_empty(&xsurface->events.request_skip_taskbar.listener_list));
+	assert(wl_list_empty(&xsurface->events.request_skip_pager.listener_list));
+	assert(wl_list_empty(&xsurface->events.request_above.listener_list));
+	assert(wl_list_empty(&xsurface->events.request_below.listener_list));
+	assert(wl_list_empty(&xsurface->events.request_demands_attention.listener_list));
+	assert(wl_list_empty(&xsurface->events.associate.listener_list));
+	assert(wl_list_empty(&xsurface->events.dissociate.listener_list));
+	assert(wl_list_empty(&xsurface->events.set_class.listener_list));
+	assert(wl_list_empty(&xsurface->events.set_role.listener_list));
+	assert(wl_list_empty(&xsurface->events.set_title.listener_list));
+	assert(wl_list_empty(&xsurface->events.set_parent.listener_list));
+	assert(wl_list_empty(&xsurface->events.set_startup_id.listener_list));
+	assert(wl_list_empty(&xsurface->events.set_window_type.listener_list));
+	assert(wl_list_empty(&xsurface->events.set_hints.listener_list));
+	assert(wl_list_empty(&xsurface->events.set_size_hints.listener_list));
+	assert(wl_list_empty(&xsurface->events.set_decorations.listener_list));
+	assert(wl_list_empty(&xsurface->events.set_strut_partial.listener_list));
+	assert(wl_list_empty(&xsurface->events.set_override_redirect.listener_list));
+	assert(wl_list_empty(&xsurface->events.set_geometry.listener_list));
+	assert(wl_list_empty(&xsurface->events.set_opacity.listener_list));
+	assert(wl_list_empty(&xsurface->events.set_icon.listener_list));
+	assert(wl_list_empty(&xsurface->events.set_input_shape.listener_list));
+	assert(wl_list_empty(&xsurface->events.focus_in.listener_list));
+	assert(wl_list_empty(&xsurface->events.grab_focus.listener_list));
+	assert(wl_list_empty(&xsurface->events.map_request.listener_list));
+	assert(wl_list_empty(&xsurface->events.ping_timeout.listener_list));
+
+	if (xsurface == xsurface->xwm->focus_surface) {
+		WLR_xwayland_xwm_c_xwm_surface_activate(xsurface->xwm, NULL);
+	}
+	if (xsurface == xsurface->xwm->offered_focus) {
+		xsurface->xwm->offered_focus = NULL;
+	}
+
+	wl_list_remove(&xsurface->link);
+	wl_list_remove(&xsurface->parent_link);
+
+	struct wlr_xwayland_surface *child, *next;
+	wl_list_for_each_safe(child, next, &xsurface->children, parent_link) {
+		wl_list_remove(&child->parent_link);
+		wl_list_init(&child->parent_link);
+		child->parent = NULL;
+		wl_signal_emit_mutable(&child->events.set_parent, NULL);
+	}
+
+	wl_list_remove(&xsurface->unpaired_link);
+
+	wl_event_source_remove(xsurface->ping_timer);
+
+	free(xsurface->wm_name);
+	free(xsurface->net_wm_name);
+	free(xsurface->class);
+	free(xsurface->instance);
+	free(xsurface->role);
+	free(xsurface->window_type);
+	free(xsurface->protocols);
+	free(xsurface->startup_id);
+	free(xsurface->hints);
+	free(xsurface->size_hints);
+	free(xsurface->strut_partial);
+	pixman_region32_fini(&xsurface->input_shape);
+	free(xsurface);
+}
+
+static void WLR_xwayland_xwm_c_read_surface_class(struct wlr_xwm *xwm,
+		struct wlr_xwayland_surface *surface, xcb_get_property_reply_t *reply) {
+	if (reply->type != XCB_ATOM_STRING && reply->type != xwm->atoms[UTF8_STRING] &&
+			reply->type != XCB_ATOM_NONE) {
+		wlr_log(WLR_DEBUG, "Invalid WM_CLASS property type");
+		return;
+	}
+
+	size_t len = xcb_get_property_value_length(reply);
+	const char *class = xcb_get_property_value(reply);
+
+	// Unpack two sequentially stored strings: instance, class
+	size_t instance_len = strnlen(class, len);
+	free(surface->instance);
+	if (len > 0 && instance_len < len) {
+		surface->instance = strndup(class, instance_len);
+		class += instance_len + 1;
+		len -= instance_len + 1;
+	} else {
+		surface->instance = NULL;
+	}
+	free(surface->class);
+	if (len > 0) {
+		surface->class = strndup(class, len);
+	} else {
+		surface->class = NULL;
+	}
+
+	wl_signal_emit_mutable(&surface->events.set_class, NULL);
+}
+
+static void WLR_xwayland_xwm_c_read_surface_startup_id(struct wlr_xwm *xwm,
+		struct wlr_xwayland_surface *xsurface,
+		xcb_get_property_reply_t *reply) {
+	if (reply->type != XCB_ATOM_STRING && reply->type != xwm->atoms[UTF8_STRING] &&
+			reply->type != XCB_ATOM_NONE) {
+		wlr_log(WLR_DEBUG, "Invalid NET_STARTUP_ID property type");
+		return;
+	}
+
+	size_t len = xcb_get_property_value_length(reply);
+	const char *startup_id = xcb_get_property_value(reply);
+
+	free(xsurface->startup_id);
+	if (len > 0) {
+		xsurface->startup_id = strndup(startup_id, len);
+	} else {
+		xsurface->startup_id = NULL;
+	}
+
+	wlr_log(WLR_DEBUG, "XCB_ATOM_NET_STARTUP_ID: %s",
+		xsurface->startup_id ? xsurface->startup_id: "(null)");
+	wl_signal_emit_mutable(&xsurface->events.set_startup_id, NULL);
+}
+
+static void WLR_xwayland_xwm_c_read_surface_opacity(struct wlr_xwm *xwm,
+		struct wlr_xwayland_surface *xsurface,
+		xcb_get_property_reply_t *reply) {
+	if (reply->type == XCB_ATOM_NONE) {
+		xsurface->opacity = 1.0;
+		wl_signal_emit_mutable(&xsurface->events.set_opacity, NULL);
+		return;
+	}
+
+	if (reply->type != XCB_ATOM_CARDINAL || reply->format != 32 ||
+			xcb_get_property_value_length(reply) != sizeof(uint32_t)) {
+		wlr_log(WLR_DEBUG, "Invalid NET_WINDOW_OPACITY property type");
+		return;
+	}
+
+	const uint32_t *val = xcb_get_property_value(reply);
+	xsurface->opacity = (double)*val / UINT32_MAX;
+	wl_signal_emit_mutable(&xsurface->events.set_opacity, NULL);
+}
+
+static void WLR_xwayland_xwm_c_read_surface_role(struct wlr_xwm *xwm,
+		struct wlr_xwayland_surface *xsurface,
+		xcb_get_property_reply_t *reply) {
+	if (reply->type != XCB_ATOM_STRING && reply->type != xwm->atoms[UTF8_STRING] &&
+			reply->type != XCB_ATOM_NONE) {
+		wlr_log(WLR_DEBUG, "Invalid WM_WINDOW_ROLE property type");
+		return;
+	}
+
+	size_t len = xcb_get_property_value_length(reply);
+	const char *role = xcb_get_property_value(reply);
+
+	free(xsurface->role);
+	if (len > 0) {
+		xsurface->role = strndup(role, len);
+	} else {
+		xsurface->role = NULL;
+	}
+
+	wl_signal_emit_mutable(&xsurface->events.set_role, NULL);
+}
+
+static void WLR_xwayland_xwm_c_read_surface_title(struct wlr_xwm *xwm,
+		struct wlr_xwayland_surface *xsurface, xcb_atom_t property,
+		xcb_get_property_reply_t *reply) {
+	if (reply->type != XCB_ATOM_STRING && reply->type != xwm->atoms[UTF8_STRING] &&
+			reply->type != XCB_ATOM_NONE) {
+		wlr_log(WLR_DEBUG, "Invalid WM_NAME/NET_WM_NAME property type");
+		return;
+	}
+
+	size_t len = xcb_get_property_value_length(reply);
+	const char *title_buffer = xcb_get_property_value(reply);
+	char *title = NULL;
+	if (len > 0) {
+		title = strndup(title_buffer, len);
+	}
+
+	if (property == XCB_ATOM_WM_NAME) {
+		free(xsurface->wm_name);
+		xsurface->wm_name = title;
+	} else if (property == xwm->atoms[NET_WM_NAME]) {
+		free(xsurface->net_wm_name);
+		xsurface->net_wm_name = title;
+	} else {
+		abort(); // unreachable
+	}
+
+	// Prefer _NET_WM_NAME over WM_NAME if available
+	if (xsurface->net_wm_name != NULL) {
+		xsurface->title = xsurface->net_wm_name;
+	} else if (xsurface->wm_name != NULL) {
+		xsurface->title = xsurface->wm_name;
+	} else {
+		xsurface->title = NULL;
+	}
+
+	wl_signal_emit_mutable(&xsurface->events.set_title, NULL);
+}
+
+static bool WLR_xwayland_xwm_c_has_parent(struct wlr_xwayland_surface *parent,
+		struct wlr_xwayland_surface *child) {
+	while (parent) {
+		if (child == parent) {
+			return true;
+		}
+
+		parent = parent->parent;
+	}
+
+	return false;
+}
+
+static void WLR_xwayland_xwm_c_read_surface_parent(struct wlr_xwm *xwm,
+		struct wlr_xwayland_surface *xsurface,
+		xcb_get_property_reply_t *reply) {
+	if (reply->type != XCB_ATOM_WINDOW && reply->type != XCB_ATOM_NONE) {
+		wlr_log(WLR_DEBUG, "Invalid WM_TRANSIENT_FOR property type");
+		return;
+	}
+
+	struct wlr_xwayland_surface *found_parent = NULL;
+	if (reply->type != XCB_ATOM_NONE) {
+		if (xcb_get_property_value_length(reply) != sizeof(xcb_window_t)) {
+			wlr_log(WLR_DEBUG, "Invalid WM_TRANSIENT_FOR property length");
+			return;
+		}
+		const xcb_window_t *xid = xcb_get_property_value(reply);
+		found_parent = WLR_xwayland_xwm_c_lookup_surface(xwm, *xid);
+		if (!WLR_xwayland_xwm_c_has_parent(found_parent, xsurface)) {
+			xsurface->parent = found_parent;
+		} else {
+			wlr_log(WLR_INFO, "%p with %p would create a loop", xsurface,
+						found_parent);
+		}
+	} else {
+		xsurface->parent = NULL;
+	}
+
+	wl_list_remove(&xsurface->parent_link);
+	if (xsurface->parent != NULL) {
+		wl_list_insert(&xsurface->parent->children, &xsurface->parent_link);
+	} else {
+		wl_list_init(&xsurface->parent_link);
+	}
+
+	wl_signal_emit_mutable(&xsurface->events.set_parent, NULL);
+}
+
+static void WLR_xwayland_xwm_c_read_surface_window_type(struct wlr_xwm *xwm,
+		struct wlr_xwayland_surface *xsurface,
+		xcb_get_property_reply_t *reply) {
+	if (reply->type != XCB_ATOM_ATOM && reply->type != XCB_ATOM_NONE) {
+		wlr_log(WLR_DEBUG, "Invalid NET_WM_WINDOW_TYPE property type");
+		return;
+	}
+
+	const xcb_atom_t *atoms = xcb_get_property_value(reply);
+	size_t atoms_len = xcb_get_property_value_length(reply) / sizeof(atoms[0]);
+	size_t atoms_size = sizeof(atoms[0]) * atoms_len;
+
+	free(xsurface->window_type);
+	if (atoms_len > 0) {
+		xsurface->window_type = malloc(atoms_size);
+		if (xsurface->window_type == NULL) {
+			return;
+		}
+		memcpy(xsurface->window_type, atoms, atoms_size);
+	} else {
+		xsurface->window_type = NULL;
+	}
+	xsurface->window_type_len = atoms_len;
+
+	wl_signal_emit_mutable(&xsurface->events.set_window_type, NULL);
+}
+
+static void WLR_xwayland_xwm_c_read_surface_protocols(struct wlr_xwm *xwm,
+		struct wlr_xwayland_surface *xsurface,
+		xcb_get_property_reply_t *reply) {
+	if (reply->type != XCB_ATOM_ATOM && reply->type != XCB_ATOM_NONE) {
+		wlr_log(WLR_DEBUG, "Invalid WM_PROTOCOLS property type");
+		return;
+	}
+
+	const xcb_atom_t *atoms = xcb_get_property_value(reply);
+	size_t atoms_len = xcb_get_property_value_length(reply) / sizeof(atoms[0]);
+	size_t atoms_size = sizeof(atoms[0]) * atoms_len;
+
+	free(xsurface->protocols);
+	if (atoms_len > 0) {
+		xsurface->protocols = malloc(atoms_size);
+		if (xsurface->protocols == NULL) {
+			return;
+		}
+		memcpy(xsurface->protocols, atoms, atoms_size);
+	} else {
+		xsurface->protocols = NULL;
+	}
+	xsurface->protocols_len = atoms_len;
+}
+
+static void WLR_xwayland_xwm_c_read_surface_hints(struct wlr_xwm *xwm,
+		struct wlr_xwayland_surface *xsurface,
+		xcb_get_property_reply_t *reply) {
+	// According to the docs, reply->type == xwm->atoms[WM_HINTS]
+	// In practice, reply->type == XCB_ATOM_ATOM
+	if (reply->type != xwm->atoms[WM_HINTS] && reply->type != XCB_ATOM_ATOM &&
+			reply->type != XCB_ATOM_NONE) {
+		wlr_log(WLR_DEBUG, "Invalid WM_HINTS property type");
+		return;
+	}
+
+	free(xsurface->hints);
+	if (xcb_get_property_value_length(reply) > 0) {
+		xsurface->hints = calloc(1, sizeof(*xsurface->hints));
+		if (xsurface->hints == NULL) {
+			return;
+		}
+		xcb_icccm_get_wm_hints_from_reply(xsurface->hints, reply);
+
+		if (!(xsurface->hints->flags & XCB_ICCCM_WM_HINT_INPUT)) {
+			// The client didn't specify whether it wants input.
+			// Assume it does.
+			xsurface->hints->input = true;
+		}
+	} else {
+		xsurface->hints = NULL;
+	}
+
+	wl_signal_emit_mutable(&xsurface->events.set_hints, NULL);
+}
+
+static void WLR_xwayland_xwm_c_read_surface_normal_hints(struct wlr_xwm *xwm,
+		struct wlr_xwayland_surface *xsurface,
+		xcb_get_property_reply_t *reply) {
+	if (reply->type != xwm->atoms[WM_SIZE_HINTS] && reply->type != XCB_ATOM_NONE) {
+		wlr_log(WLR_DEBUG, "Invalid WM_NORMAL_HINTS property type");
+		return;
+	}
+
+	free(xsurface->size_hints);
+	xsurface->size_hints = NULL;
+
+	if (xcb_get_property_value_length(reply) == 0) {
+		return;
+	}
+
+	xsurface->size_hints = calloc(1, sizeof(*xsurface->size_hints));
+	if (xsurface->size_hints == NULL) {
+		return;
+	}
+	xcb_icccm_get_wm_size_hints_from_reply(xsurface->size_hints, reply);
+
+	int32_t flags = xsurface->size_hints->flags;
+	bool has_min_size_hints = (flags & XCB_ICCCM_SIZE_HINT_P_MIN_SIZE) != 0;
+	bool has_base_size_hints = (flags & XCB_ICCCM_SIZE_HINT_BASE_SIZE) != 0;
+	/* ICCCM says that if absent, min size is equal to base size and vice versa */
+	if (!has_min_size_hints && !has_base_size_hints) {
+		xsurface->size_hints->min_width = -1;
+		xsurface->size_hints->min_height = -1;
+		xsurface->size_hints->base_width = -1;
+		xsurface->size_hints->base_height = -1;
+	} else if (!has_base_size_hints) {
+		xsurface->size_hints->base_width = xsurface->size_hints->min_width;
+		xsurface->size_hints->base_height = xsurface->size_hints->min_height;
+	} else if (!has_min_size_hints) {
+		xsurface->size_hints->min_width = xsurface->size_hints->base_width;
+		xsurface->size_hints->min_height = xsurface->size_hints->base_height;
+	}
+
+	if ((flags & XCB_ICCCM_SIZE_HINT_P_MAX_SIZE) == 0) {
+		xsurface->size_hints->max_width = -1;
+		xsurface->size_hints->max_height = -1;
+	}
+
+	wl_signal_emit_mutable(&xsurface->events.set_size_hints, NULL);
+}
+
+#define MWM_HINTS_FLAGS_FIELD 0
+#define MWM_HINTS_DECORATIONS_FIELD 2
+
+#define MWM_HINTS_DECORATIONS (1 << 1)
+
+#define MWM_DECOR_ALL (1 << 0)
+#define MWM_DECOR_BORDER (1 << 1)
+#define MWM_DECOR_TITLE (1 << 3)
+
+static void WLR_xwayland_xwm_c_read_surface_motif_hints(struct wlr_xwm *xwm,
+		struct wlr_xwayland_surface *xsurface,
+		xcb_get_property_reply_t *reply) {
+	if (xcb_get_property_value_length(reply) == 0) {
+		xsurface->decorations = 0;
+		wl_signal_emit_mutable(&xsurface->events.set_decorations, NULL);
+		return;
+	}
+
+	const uint32_t *motif_hints = xcb_get_property_value(reply);
+	int motif_hints_len = xcb_get_property_value_length(reply) / sizeof(motif_hints[0]);
+	if (motif_hints_len < 5) {
+		wlr_log(WLR_DEBUG, "Invalid MOTIF_WM_HINTS property type");
+		return;
+	}
+
+	if (motif_hints[MWM_HINTS_FLAGS_FIELD] & MWM_HINTS_DECORATIONS) {
+		xsurface->decorations = WLR_XWAYLAND_SURFACE_DECORATIONS_ALL;
+		uint32_t decorations = motif_hints[MWM_HINTS_DECORATIONS_FIELD];
+		if ((decorations & MWM_DECOR_ALL) == 0) {
+			if ((decorations & MWM_DECOR_BORDER) == 0) {
+				xsurface->decorations |=
+					WLR_XWAYLAND_SURFACE_DECORATIONS_NO_BORDER;
+			}
+			if ((decorations & MWM_DECOR_TITLE) == 0) {
+				xsurface->decorations |=
+					WLR_XWAYLAND_SURFACE_DECORATIONS_NO_TITLE;
+			}
+		}
+		wl_signal_emit_mutable(&xsurface->events.set_decorations, NULL);
+	}
+}
+
+static void WLR_xwayland_xwm_c_read_surface_strut_partial(struct wlr_xwm *xwm,
+		struct wlr_xwayland_surface *xsurface,
+		xcb_get_property_reply_t *reply) {
+	free(xsurface->strut_partial);
+	xsurface->strut_partial = NULL;
+
+	if (reply->type == XCB_ATOM_NONE) {
+		wl_signal_emit_mutable(&xsurface->events.set_strut_partial, NULL);
+		return;
+	}
+
+	if (reply->type != XCB_ATOM_CARDINAL || reply->format != 32 ||
+			xcb_get_property_value_length(reply) !=
+			sizeof(xcb_ewmh_wm_strut_partial_t)) {
+		wlr_log(WLR_DEBUG, "Invalid NET_WM_STRUT_PARTIAL property type");
+		return;
+	}
+
+	xsurface->strut_partial = calloc(1, sizeof(*xsurface->strut_partial));
+	if (xsurface->strut_partial == NULL) {
+		return;
+	}
+	xcb_ewmh_get_wm_strut_partial_from_reply(xsurface->strut_partial, reply);
+	wl_signal_emit_mutable(&xsurface->events.set_strut_partial, NULL);
+}
+
+static void WLR_xwayland_xwm_c_read_surface_net_wm_state(struct wlr_xwm *xwm,
+		struct wlr_xwayland_surface *xsurface,
+		xcb_get_property_reply_t *reply) {
+	xsurface->fullscreen = 0;
+	const xcb_atom_t *atoms = xcb_get_property_value(reply);
+	uint32_t atoms_len = xcb_get_property_value_length(reply) / sizeof(atoms[0]);
+	for (uint32_t i = 0; i < atoms_len; i++) {
+		if (atoms[i] == xwm->atoms[NET_WM_STATE_MODAL]) {
+			xsurface->modal = true;
+		} else if (atoms[i] == xwm->atoms[NET_WM_STATE_FULLSCREEN]) {
+			xsurface->fullscreen = true;
+		} else if (atoms[i] == xwm->atoms[NET_WM_STATE_MAXIMIZED_VERT]) {
+			xsurface->maximized_vert = true;
+		} else if (atoms[i] == xwm->atoms[NET_WM_STATE_MAXIMIZED_HORZ]) {
+			xsurface->maximized_horz = true;
+		} else if (atoms[i] == xwm->atoms[NET_WM_STATE_HIDDEN]) {
+			xsurface->minimized = true;
+		} else if (atoms[i] == xwm->atoms[NET_WM_STATE_STICKY]) {
+			xsurface->sticky = true;
+		} else if (atoms[i] == xwm->atoms[NET_WM_STATE_SHADED]) {
+			xsurface->shaded = true;
+		} else if (atoms[i] == xwm->atoms[NET_WM_STATE_SKIP_TASKBAR]) {
+			xsurface->skip_taskbar = true;
+		} else if (atoms[i] == xwm->atoms[NET_WM_STATE_SKIP_PAGER]) {
+			xsurface->skip_pager = true;
+		} else if (atoms[i] == xwm->atoms[NET_WM_STATE_ABOVE]) {
+			xsurface->above = true;
+		} else if (atoms[i] == xwm->atoms[NET_WM_STATE_BELOW]) {
+			xsurface->below = true;
+		} else if (atoms[i] == xwm->atoms[NET_WM_STATE_DEMANDS_ATTENTION]) {
+			xsurface->demands_attention = true;
+		}
+	}
+}
+
+char *xwm_get_atom_name(struct wlr_xwm *xwm, xcb_atom_t atom) {
+	xcb_get_atom_name_cookie_t name_cookie =
+		xcb_get_atom_name(xwm->xcb_conn, atom);
+	xcb_get_atom_name_reply_t *name_reply =
+		xcb_get_atom_name_reply(xwm->xcb_conn, name_cookie, NULL);
+	if (name_reply == NULL) {
+		return NULL;
+	}
+	size_t len = xcb_get_atom_name_name_length(name_reply);
+	char *buf = xcb_get_atom_name_name(name_reply); // not a C string
+	char *name = strndup(buf, len);
+	free(name_reply);
+	return name;
+}
+
+static void WLR_xwayland_xwm_c_read_surface_property(struct wlr_xwm *xwm,
+		struct wlr_xwayland_surface *xsurface, xcb_atom_t property,
+		xcb_get_property_reply_t *reply) {
+	if (property == XCB_ATOM_WM_CLASS) {
+		WLR_xwayland_xwm_c_read_surface_class(xwm, xsurface, reply);
+	} else if (property == XCB_ATOM_WM_NAME ||
+			property == xwm->atoms[NET_WM_NAME]) {
+		WLR_xwayland_xwm_c_read_surface_title(xwm, xsurface, property, reply);
+	} else if (property == XCB_ATOM_WM_TRANSIENT_FOR) {
+		WLR_xwayland_xwm_c_read_surface_parent(xwm, xsurface, reply);
+	} else if (property == xwm->atoms[NET_WM_PID]) {
+		// intentionally ignored
+	} else if (property == xwm->atoms[NET_WM_WINDOW_TYPE]) {
+		WLR_xwayland_xwm_c_read_surface_window_type(xwm, xsurface, reply);
+	} else if (property == xwm->atoms[NET_WM_ICON]) {
+		wl_signal_emit_mutable(&xsurface->events.set_icon, NULL);
+	} else if (property == xwm->atoms[WM_PROTOCOLS]) {
+		WLR_xwayland_xwm_c_read_surface_protocols(xwm, xsurface, reply);
+	} else if (property == xwm->atoms[NET_WM_STATE]) {
+		WLR_xwayland_xwm_c_read_surface_net_wm_state(xwm, xsurface, reply);
+	} else if (property == xwm->atoms[WM_HINTS]) {
+		WLR_xwayland_xwm_c_read_surface_hints(xwm, xsurface, reply);
+	} else if (property == xwm->atoms[WM_NORMAL_HINTS]) {
+		WLR_xwayland_xwm_c_read_surface_normal_hints(xwm, xsurface, reply);
+	} else if (property == xwm->atoms[MOTIF_WM_HINTS]) {
+		WLR_xwayland_xwm_c_read_surface_motif_hints(xwm, xsurface, reply);
+	} else if (property == xwm->atoms[NET_WM_STRUT_PARTIAL]) {
+		WLR_xwayland_xwm_c_read_surface_strut_partial(xwm, xsurface, reply);
+	} else if (property == xwm->atoms[WM_WINDOW_ROLE]) {
+		WLR_xwayland_xwm_c_read_surface_role(xwm, xsurface, reply);
+	} else if (property == xwm->atoms[NET_STARTUP_ID]) {
+		WLR_xwayland_xwm_c_read_surface_startup_id(xwm, xsurface, reply);
+	} else if (property == xwm->atoms[NET_WM_WINDOW_OPACITY]) {
+		WLR_xwayland_xwm_c_read_surface_opacity(xwm, xsurface, reply);
+	} else if (wlr_log_get_verbosity() >= WLR_DEBUG) {
+		char *prop_name = xwm_get_atom_name(xwm, property);
+		wlr_log(WLR_DEBUG, "unhandled X11 property %" PRIu32 " (%s) for window %" PRIu32,
+			property, prop_name ? prop_name : "(null)", xsurface->window_id);
+		free(prop_name);
+	}
+}
+
+static void WLR_xwayland_xwm_c_xwayland_surface_handle_commit(struct wl_listener *listener, void *data) {
+	struct wlr_xwayland_surface *xsurface = wl_container_of(listener, xsurface, surface_commit);
+	if (wlr_surface_has_buffer(xsurface->surface)) {
+		wlr_surface_map(xsurface->surface);
+	}
+}
+
+static void WLR_xwayland_xwm_c_xwayland_surface_handle_map(struct wl_listener *listener, void *data) {
+	struct wlr_xwayland_surface *xsurface = wl_container_of(listener, xsurface, surface_map);
+	WLR_xwayland_xwm_c_xwm_set_net_client_list(xsurface->xwm);
+}
+
+static void WLR_xwayland_xwm_c_xwayland_surface_handle_unmap(struct wl_listener *listener, void *data) {
+	struct wlr_xwayland_surface *xsurface = wl_container_of(listener, xsurface, surface_unmap);
+	WLR_xwayland_xwm_c_xwm_set_net_client_list(xsurface->xwm);
+}
+
+static void WLR_xwayland_xwm_c_xwayland_surface_handle_addon_destroy(struct wlr_addon *addon) {
+	struct wlr_xwayland_surface *xsurface = wl_container_of(addon, xsurface, surface_addon);
+	WLR_xwayland_xwm_c_xwayland_surface_dissociate(xsurface);
+}
+
+static const struct wlr_addon_interface WLR_xwayland_xwm_c_surface_addon_impl = {
+	.name = "wlr_xwayland_surface",
+	.destroy = WLR_xwayland_xwm_c_xwayland_surface_handle_addon_destroy,
+};
+
+bool wlr_xwayland_surface_fetch_icon(
+		const struct wlr_xwayland_surface *xsurface,
+		xcb_ewmh_get_wm_icon_reply_t *icon_reply) {
+	struct wlr_xwm *xwm = xsurface->xwm;
+
+	xcb_get_property_cookie_t cookie = xcb_get_property(xwm->xcb_conn, 0,
+		xsurface->window_id, xwm->atoms[NET_WM_ICON], XCB_ATOM_CARDINAL,
+		0, UINT32_MAX);
+	xcb_get_property_reply_t *reply =
+		xcb_get_property_reply(xwm->xcb_conn, cookie, NULL);
+	if (!reply) {
+		return false;
+	}
+
+	if (!xcb_ewmh_get_wm_icon_from_reply(icon_reply, reply)) {
+		free(reply);
+		return false;
+	}
+
+	return true;
+}
+
+static xcb_get_property_cookie_t WLR_xwayland_xwm_c_get_property(struct wlr_xwm *xwm,
+		xcb_window_t window_id, xcb_atom_t atom) {
+	uint32_t len = 2048;
+	if (atom == xwm->atoms[NET_WM_ICON]) {
+		/* Compositors need to fetch icon data wlr_xwayland_surface_fetch_icon() */
+		len = 0;
+	}
+	return xcb_get_property(xwm->xcb_conn, 0, window_id, atom, XCB_ATOM_ANY, 0, len);
+}
+
+static void WLR_xwayland_xwm_c_xwayland_surface_associate(struct wlr_xwm *xwm,
+		struct wlr_xwayland_surface *xsurface, struct wlr_surface *surface) {
+	assert(xsurface->surface == NULL);
+
+	wl_list_remove(&xsurface->unpaired_link);
+	wl_list_init(&xsurface->unpaired_link);
+	xsurface->surface_id = 0;
+
+	xsurface->surface = surface;
+	wlr_addon_init(&xsurface->surface_addon, &surface->addons, NULL, &WLR_xwayland_xwm_c_surface_addon_impl);
+
+	xsurface->surface_commit.notify = WLR_xwayland_xwm_c_xwayland_surface_handle_commit;
+	wl_signal_add(&surface->events.commit, &xsurface->surface_commit);
+
+	xsurface->surface_map.notify = WLR_xwayland_xwm_c_xwayland_surface_handle_map;
+	wl_signal_add(&surface->events.map, &xsurface->surface_map);
+
+	xsurface->surface_unmap.notify = WLR_xwayland_xwm_c_xwayland_surface_handle_unmap;
+	wl_signal_add(&surface->events.unmap, &xsurface->surface_unmap);
+
+	// read all surface properties
+	const xcb_atom_t props[] = {
+		XCB_ATOM_WM_CLASS,
+		XCB_ATOM_WM_NAME,
+		XCB_ATOM_WM_TRANSIENT_FOR,
+		xwm->atoms[WM_PROTOCOLS],
+		xwm->atoms[WM_HINTS],
+		xwm->atoms[WM_NORMAL_HINTS],
+		xwm->atoms[MOTIF_WM_HINTS],
+		xwm->atoms[NET_STARTUP_ID],
+		xwm->atoms[NET_WM_STATE],
+		xwm->atoms[NET_WM_STRUT_PARTIAL],
+		xwm->atoms[NET_WM_WINDOW_TYPE],
+		xwm->atoms[NET_WM_WINDOW_OPACITY],
+		xwm->atoms[NET_WM_NAME],
+		xwm->atoms[NET_WM_ICON],
+	};
+
+	xcb_get_property_cookie_t cookies[sizeof(props) / sizeof(props[0])] = {0};
+	for (size_t i = 0; i < sizeof(props) / sizeof(props[0]); i++) {
+		cookies[i] = WLR_xwayland_xwm_c_get_property(xwm, xsurface->window_id, props[i]);
+	}
+
+	for (size_t i = 0; i < sizeof(props) / sizeof(props[0]); i++) {
+		xcb_get_property_reply_t *reply =
+			xcb_get_property_reply(xwm->xcb_conn, cookies[i], NULL);
+		if (reply == NULL) {
+			wlr_log(WLR_ERROR, "Failed to get window property");
+			continue;
+		}
+		WLR_xwayland_xwm_c_read_surface_property(xwm, xsurface, props[i], reply);
+		free(reply);
+	}
+
+	wl_signal_emit_mutable(&xsurface->events.associate, NULL);
+
+	// Wlroots communicates with Xwayland over both an X11 socket and a Wayland
+	// socket with no synchronization between the two. There is no guarantee that
+	// e.g. the WL_SURFACE_SERIAL X11 client message will be received on the X11
+	// socket before the first buffer attach/commit on the Wayland socket.
+	if (wlr_surface_has_buffer(surface)) {
+		wlr_surface_map(surface);
+	}
+}
+
+static void WLR_xwayland_xwm_c_xwm_handle_create_notify(struct wlr_xwm *xwm,
+		xcb_create_notify_event_t *ev) {
+	if (ev->window == xwm->window ||
+			ev->window == xwm->primary_selection.window ||
+			ev->window == xwm->clipboard_selection.window ||
+			ev->window == xwm->dnd_selection.window) {
+		return;
+	}
+
+	WLR_xwayland_xwm_c_xwayland_surface_create(xwm, ev->window, ev->x, ev->y,
+		ev->width, ev->height, ev->override_redirect);
+}
+
+static void WLR_xwayland_xwm_c_xwm_handle_destroy_notify(struct wlr_xwm *xwm,
+		xcb_destroy_notify_event_t *ev) {
+	struct wlr_xwayland_surface *xsurface = WLR_xwayland_xwm_c_lookup_surface(xwm, ev->window);
+	if (xsurface == NULL) {
+		return;
+	}
+	WLR_xwayland_xwm_c_xwayland_surface_destroy(xsurface);
+	xwm_handle_selection_destroy_notify(xwm, ev);
+}
+
+static void WLR_xwayland_xwm_c_xwm_handle_configure_request(struct wlr_xwm *xwm,
+		xcb_configure_request_event_t *ev) {
+	struct wlr_xwayland_surface *surface = WLR_xwayland_xwm_c_lookup_surface(xwm, ev->window);
+	if (surface == NULL) {
+		return;
+	}
+
+	// TODO: handle ev->{parent,sibling}?
+
+	uint16_t mask = ev->value_mask;
+	uint16_t geo_mask = XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y |
+		XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT;
+	if ((mask & geo_mask) == 0) {
+		return;
+	}
+
+	struct wlr_xwayland_surface_configure_event wlr_event = {
+		.surface = surface,
+		.x = mask & XCB_CONFIG_WINDOW_X ? ev->x : surface->x,
+		.y = mask & XCB_CONFIG_WINDOW_Y ? ev->y : surface->y,
+		.width = mask & XCB_CONFIG_WINDOW_WIDTH ? ev->width : surface->width,
+		.height = mask & XCB_CONFIG_WINDOW_HEIGHT ? ev->height : surface->height,
+		.mask = mask,
+	};
+
+	wl_signal_emit_mutable(&surface->events.request_configure, &wlr_event);
+}
+
+static void WLR_xwayland_xwm_c_xwm_update_override_redirect(struct wlr_xwayland_surface *xsurface,
+		bool override_redirect) {
+	if (xsurface->override_redirect == override_redirect) {
+		return;
+	}
+	xsurface->override_redirect = override_redirect;
+
+	if (override_redirect) {
+		wl_list_remove(&xsurface->stack_link);
+		wl_list_init(&xsurface->stack_link);
+		WLR_xwayland_xwm_c_xwm_set_net_client_list_stacking(xsurface->xwm);
+	} else if (xsurface->surface != NULL && xsurface->surface->mapped) {
+		wlr_xwayland_surface_restack(xsurface, NULL, XCB_STACK_MODE_BELOW);
+	}
+
+	wl_signal_emit_mutable(&xsurface->events.set_override_redirect, NULL);
+}
+
+static void WLR_xwayland_xwm_c_xwm_handle_configure_notify(struct wlr_xwm *xwm,
+		xcb_configure_notify_event_t *ev) {
+	struct wlr_xwayland_surface *xsurface = WLR_xwayland_xwm_c_lookup_surface(xwm, ev->window);
+	if (!xsurface) {
+		return;
+	}
+
+	bool geometry_changed =
+		(xsurface->x != ev->x || xsurface->y != ev->y ||
+		xsurface->width != ev->width || xsurface->height != ev->height);
+
+	if (geometry_changed) {
+		xsurface->x = ev->x;
+		xsurface->y = ev->y;
+		xsurface->width = ev->width;
+		xsurface->height = ev->height;
+	}
+
+	WLR_xwayland_xwm_c_xwm_update_override_redirect(xsurface, ev->override_redirect);
+
+	if (geometry_changed) {
+		wl_signal_emit_mutable(&xsurface->events.set_geometry, NULL);
+	}
+}
+
+static void WLR_xwayland_xwm_c_xwm_handle_shape_notify(struct wlr_xwm *xwm,
+		xcb_shape_notify_event_t *ev) {
+	if (ev->shape_kind != XCB_SHAPE_SK_BOUNDING &&
+			ev->shape_kind != XCB_SHAPE_SK_INPUT) {
+		return;
+	}
+
+	struct wlr_xwayland_surface *xsurface =
+		WLR_xwayland_xwm_c_lookup_surface(xwm, ev->affected_window);
+	if (xsurface == NULL) {
+		return;
+	}
+
+	WLR_xwayland_xwm_c_read_surface_input_shape(xwm, xsurface);
+}
+
+static void WLR_xwayland_xwm_c_xsurface_set_wm_state(struct wlr_xwayland_surface *xsurface) {
+	struct wlr_xwm *xwm = xsurface->xwm;
+	uint32_t property[] = { XCB_ICCCM_WM_STATE_NORMAL, XCB_WINDOW_NONE };
+
+	if (xsurface->withdrawn) {
+		property[0] = XCB_ICCCM_WM_STATE_WITHDRAWN;
+	} else if (xsurface->minimized) {
+		property[0] = XCB_ICCCM_WM_STATE_ICONIC;
+	} else {
+		property[0] = XCB_ICCCM_WM_STATE_NORMAL;
+	}
+
+	xcb_change_property(xwm->xcb_conn,
+		XCB_PROP_MODE_REPLACE,
+		xsurface->window_id,
+		xwm->atoms[WM_STATE],
+		xwm->atoms[WM_STATE],
+		32, // format
+		sizeof(property) / sizeof(property[0]), property);
+}
+
+void wlr_xwayland_surface_restack(struct wlr_xwayland_surface *xsurface,
+		struct wlr_xwayland_surface *sibling, enum xcb_stack_mode_t mode) {
+	struct wlr_xwm *xwm = xsurface->xwm;
+	uint32_t values[2];
+	size_t idx = 0;
+	uint32_t flags = XCB_CONFIG_WINDOW_STACK_MODE;
+
+	assert(!xsurface->override_redirect);
+
+	// X11 clients expect their override_redirect windows to stay on top.
+	// Avoid interfering by restacking above the topmost managed surface.
+	if (mode == XCB_STACK_MODE_ABOVE && !sibling) {
+		sibling = wl_container_of(xwm->surfaces_in_stack_order.prev, sibling, stack_link);
+	}
+
+	if (sibling == xsurface) {
+		return;
+	}
+
+	if (sibling != NULL) {
+		values[idx++] = sibling->window_id;
+		flags |= XCB_CONFIG_WINDOW_SIBLING;
+	}
+	values[idx++] = mode;
+
+	xcb_configure_window(xwm->xcb_conn, xsurface->window_id, flags, values);
+
+	wl_list_remove(&xsurface->stack_link);
+
+	struct wl_list *node;
+	if (mode == XCB_STACK_MODE_ABOVE) {
+		node = &sibling->stack_link;
+	} else if (mode == XCB_STACK_MODE_BELOW) {
+		if (sibling) {
+			node = sibling->stack_link.prev;
+		} else {
+			node = &xwm->surfaces_in_stack_order;
+		}
+	} else {
+		// Not implementing XCB_STACK_MODE_TOP_IF | XCB_STACK_MODE_BOTTOM_IF |
+		// XCB_STACK_MODE_OPPOSITE.
+		abort();
+	}
+
+	wl_list_insert(node, &xsurface->stack_link);
+	WLR_xwayland_xwm_c_xwm_set_net_client_list_stacking(xwm);
+	xwm_schedule_flush(xwm);
+}
+
+static void WLR_xwayland_xwm_c_xwm_handle_map_request(struct wlr_xwm *xwm,
+		xcb_map_request_event_t *ev) {
+	struct wlr_xwayland_surface *xsurface = WLR_xwayland_xwm_c_lookup_surface(xwm, ev->window);
+	if (!xsurface) {
+		return;
+	}
+
+	wl_signal_emit_mutable(&xsurface->events.map_request, NULL);
+	xcb_map_window(xwm->xcb_conn, ev->window);
+}
+
+static void WLR_xwayland_xwm_c_xwm_handle_map_notify(struct wlr_xwm *xwm,
+		xcb_map_notify_event_t *ev) {
+	struct wlr_xwayland_surface *xsurface = WLR_xwayland_xwm_c_lookup_surface(xwm, ev->window);
+	if (!xsurface) {
+		return;
+	}
+
+	WLR_xwayland_xwm_c_xwm_update_override_redirect(xsurface, ev->override_redirect);
+
+	if (!xsurface->override_redirect) {
+		wlr_xwayland_surface_set_withdrawn(xsurface, false);
+		wlr_xwayland_surface_restack(xsurface, NULL, XCB_STACK_MODE_BELOW);
+	}
+}
+
+static void WLR_xwayland_xwm_c_xwm_handle_unmap_notify(struct wlr_xwm *xwm,
+		xcb_unmap_notify_event_t *ev) {
+	struct wlr_xwayland_surface *xsurface = WLR_xwayland_xwm_c_lookup_surface(xwm, ev->window);
+	if (xsurface == NULL) {
+		return;
+	}
+
+	WLR_xwayland_xwm_c_xwayland_surface_dissociate(xsurface);
+
+	if (!xsurface->override_redirect) {
+		wlr_xwayland_surface_set_withdrawn(xsurface, true);
+	}
+}
+
+static void WLR_xwayland_xwm_c_xwm_handle_property_notify(struct wlr_xwm *xwm,
+		xcb_property_notify_event_t *ev) {
+	struct wlr_xwayland_surface *xsurface = WLR_xwayland_xwm_c_lookup_surface(xwm, ev->window);
+	if (xsurface == NULL) {
+		return;
+	}
+
+	xcb_get_property_cookie_t cookie = WLR_xwayland_xwm_c_get_property(xwm, xsurface->window_id, ev->atom);
+	xcb_get_property_reply_t *reply =
+		xcb_get_property_reply(xwm->xcb_conn, cookie, NULL);
+	if (reply == NULL) {
+		wlr_log(WLR_ERROR, "Failed to get window property");
+		return;
+	}
+
+	WLR_xwayland_xwm_c_read_surface_property(xwm, xsurface, ev->atom, reply);
+	free(reply);
+}
+
+static void WLR_xwayland_xwm_c_xwm_handle_surface_id_message(struct wlr_xwm *xwm,
+		xcb_client_message_event_t *ev) {
+	struct wlr_xwayland_surface *xsurface = WLR_xwayland_xwm_c_lookup_surface(xwm, ev->window);
+	if (xsurface == NULL) {
+		wlr_log(WLR_DEBUG,
+			"Received client message WL_SURFACE_ID but no X11 window %u",
+			ev->window);
+		return;
+	}
+	if (xsurface->surface != NULL) {
+		wlr_log(WLR_DEBUG, "Received multiple client messages WL_SURFACE_ID "
+			"for an already-associated X11 window %u", ev->window);
+		return;
+	}
+
+	uint32_t id = ev->data.data32[0];
+
+	// Because the X11 and Wayland connections are separate sockets, the
+	// WL_SURFACE_ID and wl_compositor.create_surface messages may be received
+	// in any order.
+	struct wl_resource *resource =
+		wl_client_get_object(xwm->xwayland->server->client, id);
+	if (resource) {
+		if (wl_resource_get_interface(resource) != &wl_surface_interface) {
+			wlr_log(WLR_DEBUG, "Received client message WL_SURFACE_ID "
+				"for X11 window %u but Wayland object is not a wl_surface",
+				ev->window);
+			return;
+		}
+
+		struct wlr_surface *surface = wlr_surface_from_resource(resource);
+		WLR_xwayland_xwm_c_xwayland_surface_associate(xwm, xsurface, surface);
+	} else {
+		xsurface->surface_id = id;
+		wl_list_remove(&xsurface->unpaired_link);
+		wl_list_insert(&xwm->unpaired_surfaces, &xsurface->unpaired_link);
+	}
+}
+
+static void WLR_xwayland_xwm_c_xwm_handle_surface_serial_message(struct wlr_xwm *xwm,
+		xcb_client_message_event_t *ev) {
+	struct wlr_xwayland_surface *xsurface = WLR_xwayland_xwm_c_lookup_surface(xwm, ev->window);
+	if (xsurface == NULL) {
+		wlr_log(WLR_DEBUG,
+			"Received client message WL_SURFACE_SERIAL but no X11 window %u",
+			ev->window);
+		return;
+	}
+	if (xsurface->serial != 0) {
+		wlr_log(WLR_DEBUG, "Received multiple client messages WL_SURFACE_SERIAL "
+			"for the same X11 window %u", ev->window);
+		return;
+	}
+
+	uint32_t serial_lo = ev->data.data32[0];
+	uint32_t serial_hi = ev->data.data32[1];
+	xsurface->serial = ((uint64_t)serial_hi << 32) | serial_lo;
+
+	struct wlr_surface *surface = wlr_xwayland_shell_v1_surface_from_serial(
+		xwm->xwayland->shell_v1, xsurface->serial);
+	if (surface != NULL) {
+		WLR_xwayland_xwm_c_xwayland_surface_associate(xwm, xsurface, surface);
+	} else {
+		wl_list_remove(&xsurface->unpaired_link);
+		wl_list_insert(&xwm->unpaired_surfaces, &xsurface->unpaired_link);
+	}
+}
+
+#define _NET_WM_MOVERESIZE_SIZE_TOPLEFT 0
+#define _NET_WM_MOVERESIZE_SIZE_TOP 1
+#define _NET_WM_MOVERESIZE_SIZE_TOPRIGHT 2
+#define _NET_WM_MOVERESIZE_SIZE_RIGHT 3
+#define _NET_WM_MOVERESIZE_SIZE_BOTTOMRIGHT 4
+#define _NET_WM_MOVERESIZE_SIZE_BOTTOM 5
+#define _NET_WM_MOVERESIZE_SIZE_BOTTOMLEFT 6
+#define _NET_WM_MOVERESIZE_SIZE_LEFT 7
+#define _NET_WM_MOVERESIZE_MOVE 8  // movement only
+#define _NET_WM_MOVERESIZE_SIZE_KEYBOARD 9  // size via keyboard
+#define _NET_WM_MOVERESIZE_MOVE_KEYBOARD 10  // move via keyboard
+#define _NET_WM_MOVERESIZE_CANCEL 11  // cancel operation
+
+static enum wlr_edges WLR_xwayland_xwm_c_net_wm_edges_to_wlr(uint32_t net_wm_edges) {
+	switch(net_wm_edges) {
+	case _NET_WM_MOVERESIZE_SIZE_TOPLEFT:
+		return WLR_EDGE_TOP | WLR_EDGE_LEFT;
+	case _NET_WM_MOVERESIZE_SIZE_TOP:
+		return WLR_EDGE_TOP;
+	case _NET_WM_MOVERESIZE_SIZE_TOPRIGHT:
+		return WLR_EDGE_TOP | WLR_EDGE_RIGHT;
+	case _NET_WM_MOVERESIZE_SIZE_RIGHT:
+		return WLR_EDGE_RIGHT;
+	case _NET_WM_MOVERESIZE_SIZE_BOTTOMRIGHT:
+		return WLR_EDGE_BOTTOM | WLR_EDGE_RIGHT;
+	case _NET_WM_MOVERESIZE_SIZE_BOTTOM:
+		return WLR_EDGE_BOTTOM;
+	case _NET_WM_MOVERESIZE_SIZE_BOTTOMLEFT:
+		return WLR_EDGE_BOTTOM | WLR_EDGE_LEFT;
+	case _NET_WM_MOVERESIZE_SIZE_LEFT:
+		return WLR_EDGE_LEFT;
+	default:
+		return WLR_EDGE_NONE;
+	}
+}
+
+static void WLR_xwayland_xwm_c_xwm_handle_net_wm_moveresize_message(struct wlr_xwm *xwm,
+		xcb_client_message_event_t *ev) {
+	struct wlr_xwayland_surface *xsurface = WLR_xwayland_xwm_c_lookup_surface(xwm, ev->window);
+	if (!xsurface) {
+		return;
+	}
+
+	int detail = ev->data.data32[2];
+	switch (detail) {
+	case _NET_WM_MOVERESIZE_MOVE:
+		wl_signal_emit_mutable(&xsurface->events.request_move, NULL);
+		break;
+	case _NET_WM_MOVERESIZE_SIZE_TOPLEFT:
+	case _NET_WM_MOVERESIZE_SIZE_TOP:
+	case _NET_WM_MOVERESIZE_SIZE_TOPRIGHT:
+	case _NET_WM_MOVERESIZE_SIZE_RIGHT:
+	case _NET_WM_MOVERESIZE_SIZE_BOTTOMRIGHT:
+	case _NET_WM_MOVERESIZE_SIZE_BOTTOM:
+	case _NET_WM_MOVERESIZE_SIZE_BOTTOMLEFT:
+	case _NET_WM_MOVERESIZE_SIZE_LEFT:;
+		struct wlr_xwayland_resize_event resize_event = {
+			.surface = xsurface,
+			.edges = WLR_xwayland_xwm_c_net_wm_edges_to_wlr(detail),
+		};
+		wl_signal_emit_mutable(&xsurface->events.request_resize, &resize_event);
+		break;
+	case _NET_WM_MOVERESIZE_CANCEL:
+		// handled by the compositor
+		break;
+	}
+}
+
+#define _NET_WM_STATE_REMOVE 0
+#define _NET_WM_STATE_ADD 1
+#define _NET_WM_STATE_TOGGLE 2
+
+static bool WLR_xwayland_xwm_c_update_state(int action, bool *state) {
+	int new_state, changed;
+
+	switch (action) {
+	case _NET_WM_STATE_REMOVE:
+		new_state = false;
+		break;
+	case _NET_WM_STATE_ADD:
+		new_state = true;
+		break;
+	case _NET_WM_STATE_TOGGLE:
+		new_state = !*state;
+		break;
+	default:
+		return false;
+	}
+
+	changed = (*state != new_state);
+	*state = new_state;
+
+	return changed;
+}
+
+static void WLR_xwayland_xwm_c_xwm_handle_net_wm_state_message(struct wlr_xwm *xwm,
+		xcb_client_message_event_t *client_message) {
+	struct wlr_xwayland_surface *xsurface =
+		WLR_xwayland_xwm_c_lookup_surface(xwm, client_message->window);
+	if (!xsurface) {
+		return;
+	}
+	if (client_message->format != 32) {
+		return;
+	}
+
+	bool fullscreen = xsurface->fullscreen;
+	bool maximized_vert = xsurface->maximized_vert;
+	bool maximized_horz = xsurface->maximized_horz;
+	bool minimized = xsurface->minimized;
+	bool sticky = xsurface->sticky;
+	bool shaded = xsurface->shaded;
+	bool skip_taskbar = xsurface->skip_taskbar;
+	bool skip_pager = xsurface->skip_pager;
+	bool above = xsurface->above;
+	bool below = xsurface->below;
+	bool demands_attention = xsurface->demands_attention;
+
+	uint32_t action = client_message->data.data32[0];
+	for (size_t i = 0; i < 2; ++i) {
+		xcb_atom_t property = client_message->data.data32[1 + i];
+
+		bool changed = false;
+		if (property == xwm->atoms[NET_WM_STATE_MODAL]) {
+			changed = WLR_xwayland_xwm_c_update_state(action, &xsurface->modal);
+		} else if (property == xwm->atoms[NET_WM_STATE_FULLSCREEN]) {
+			changed = WLR_xwayland_xwm_c_update_state(action, &xsurface->fullscreen);
+		} else if (property == xwm->atoms[NET_WM_STATE_MAXIMIZED_VERT]) {
+			changed = WLR_xwayland_xwm_c_update_state(action, &xsurface->maximized_vert);
+		} else if (property == xwm->atoms[NET_WM_STATE_MAXIMIZED_HORZ]) {
+			changed = WLR_xwayland_xwm_c_update_state(action, &xsurface->maximized_horz);
+		} else if (property == xwm->atoms[NET_WM_STATE_HIDDEN]) {
+			changed = WLR_xwayland_xwm_c_update_state(action, &xsurface->minimized);
+		} else if (property == xwm->atoms[NET_WM_STATE_STICKY]) {
+			changed = WLR_xwayland_xwm_c_update_state(action, &xsurface->sticky);
+		} else if (property == xwm->atoms[NET_WM_STATE_SHADED]) {
+			changed = WLR_xwayland_xwm_c_update_state(action, &xsurface->shaded);
+		} else if (property == xwm->atoms[NET_WM_STATE_SKIP_TASKBAR]) {
+			changed = WLR_xwayland_xwm_c_update_state(action, &xsurface->skip_taskbar);
+		} else if (property == xwm->atoms[NET_WM_STATE_SKIP_PAGER]) {
+			changed = WLR_xwayland_xwm_c_update_state(action, &xsurface->skip_pager);
+		} else if (property == xwm->atoms[NET_WM_STATE_ABOVE]) {
+			changed = WLR_xwayland_xwm_c_update_state(action, &xsurface->above);
+		} else if (property == xwm->atoms[NET_WM_STATE_BELOW]) {
+			changed = WLR_xwayland_xwm_c_update_state(action, &xsurface->below);
+		} else if (property == xwm->atoms[NET_WM_STATE_DEMANDS_ATTENTION]) {
+			changed = WLR_xwayland_xwm_c_update_state(action, &xsurface->demands_attention);
+		} else if (property != XCB_ATOM_NONE && wlr_log_get_verbosity() >= WLR_DEBUG) {
+			char *prop_name = xwm_get_atom_name(xwm, property);
+			wlr_log(WLR_DEBUG, "Unhandled NET_WM_STATE property change "
+				"%"PRIu32" (%s)", property, prop_name ? prop_name : "(null)");
+			free(prop_name);
+		}
+
+		if (changed) {
+			WLR_xwayland_xwm_c_xsurface_set_net_wm_state(xsurface);
+		}
+	}
+	// client_message->data.data32[3] is the source indication
+	// all other values are set to 0
+
+	if (fullscreen != xsurface->fullscreen) {
+		wl_signal_emit_mutable(&xsurface->events.request_fullscreen, NULL);
+	}
+
+	if (maximized_vert != xsurface->maximized_vert
+			|| maximized_horz != xsurface->maximized_horz) {
+		wl_signal_emit_mutable(&xsurface->events.request_maximize, NULL);
+	}
+
+	if (minimized != xsurface->minimized) {
+		struct wlr_xwayland_minimize_event minimize_event = {
+			.surface = xsurface,
+			.minimize = xsurface->minimized,
+		};
+		wl_signal_emit_mutable(&xsurface->events.request_minimize, &minimize_event);
+	}
+
+	if (sticky != xsurface->sticky) {
+		wl_signal_emit_mutable(&xsurface->events.request_sticky, NULL);
+	}
+
+	if (shaded != xsurface->shaded) {
+		wl_signal_emit_mutable(&xsurface->events.request_shaded, NULL);
+	}
+
+	if (skip_taskbar != xsurface->skip_taskbar) {
+		wl_signal_emit_mutable(&xsurface->events.request_skip_taskbar, NULL);
+	}
+
+	if (skip_pager != xsurface->skip_pager) {
+		wl_signal_emit_mutable(&xsurface->events.request_skip_pager, NULL);
+	}
+
+	if (above != xsurface->above) {
+		wl_signal_emit_mutable(&xsurface->events.request_above, NULL);
+	}
+
+	if (below != xsurface->below) {
+		wl_signal_emit_mutable(&xsurface->events.request_below, NULL);
+	}
+
+	if (demands_attention != xsurface->demands_attention) {
+		wl_signal_emit_mutable(&xsurface->events.request_demands_attention, NULL);
+	}
+}
+
+static void WLR_xwayland_xwm_c_xwm_handle_wm_protocols_message(struct wlr_xwm *xwm,
+		xcb_client_message_event_t *ev) {
+	xcb_atom_t type = ev->data.data32[0];
+
+	if (type == xwm->atoms[NET_WM_PING]) {
+		xcb_window_t window_id = ev->data.data32[2];
+
+		struct wlr_xwayland_surface *surface = WLR_xwayland_xwm_c_lookup_surface(xwm, window_id);
+		if (surface == NULL) {
+			return;
+		}
+
+		if (!surface->pinging) {
+			return;
+		}
+
+		wl_event_source_timer_update(surface->ping_timer, 0);
+		surface->pinging = false;
+	} else if (wlr_log_get_verbosity() >= WLR_DEBUG) {
+		char *type_name = xwm_get_atom_name(xwm, type);
+		wlr_log(WLR_DEBUG, "unhandled WM_PROTOCOLS client message %" PRIu32 " (%s)",
+			type, type_name ? type_name : "(null)");
+		free(type_name);
+	}
+}
+
+static void WLR_xwayland_xwm_c_xwm_handle_net_active_window_message(struct wlr_xwm *xwm,
+		xcb_client_message_event_t *ev) {
+	struct wlr_xwayland_surface *surface = WLR_xwayland_xwm_c_lookup_surface(xwm, ev->window);
+	if (surface == NULL) {
+		return;
+	}
+	wl_signal_emit_mutable(&surface->events.request_activate, NULL);
+}
+
+static void WLR_xwayland_xwm_c_xwm_handle_net_close_window_message(struct wlr_xwm *xwm,
+		xcb_client_message_event_t *ev) {
+	struct wlr_xwayland_surface *surface = WLR_xwayland_xwm_c_lookup_surface(xwm, ev->window);
+	if (surface == NULL) {
+		return;
+	}
+	wl_signal_emit_mutable(&surface->events.request_close, NULL);
+}
+
+static void WLR_xwayland_xwm_c_pending_startup_id_destroy(struct pending_startup_id *pending) {
+	wl_list_remove(&pending->link);
+	free(pending->msg);
+	free(pending);
+}
+
+static void WLR_xwayland_xwm_c_xwm_handle_net_startup_info_message(struct wlr_xwm *xwm,
+		xcb_client_message_event_t *ev) {
+	struct pending_startup_id *pending, *curr = NULL;
+	wl_list_for_each(pending, &xwm->pending_startup_ids, link) {
+		if (pending->window == ev->window) {
+			curr = pending;
+			break;
+		}
+	}
+
+	char *start;
+	size_t buf_len = sizeof(ev->data);
+	if (curr) {
+		char *msg = realloc(curr->msg, curr->len + buf_len);
+		if (!msg) {
+			WLR_xwayland_xwm_c_pending_startup_id_destroy(curr);
+			return;
+		}
+		curr->msg = msg;
+		start = curr->msg + curr->len;
+		curr->len += buf_len;
+	} else {
+		curr = calloc(1, sizeof(*curr));
+		if (!curr)
+			return;
+		curr->window = ev->window;
+		curr->msg = malloc(buf_len);
+		if (!curr->msg) {
+			free(curr);
+			return;
+		}
+		start = curr->msg;
+		curr->len = buf_len;
+		wl_list_insert(&xwm->pending_startup_ids, &curr->link);
+	}
+
+	char *id = NULL;
+	const char *data = (const char *)ev->data.data8;
+	for (size_t i = 0; i < buf_len; i++) {
+		start[i] = data[i];
+		if (start[i] == '\0') {
+			if (strncmp(curr->msg, STARTUP_INFO_REMOVE_PREFIX,
+					strlen(STARTUP_INFO_REMOVE_PREFIX)) == 0 &&
+					strlen(curr->msg) > strlen(STARTUP_INFO_REMOVE_PREFIX)) {
+				id = curr->msg + strlen(STARTUP_INFO_REMOVE_PREFIX);
+				break;
+			} else {
+				wlr_log(WLR_ERROR, "Unhandled message '%s'\n", curr->msg);
+				WLR_xwayland_xwm_c_pending_startup_id_destroy(curr);
+				return;
+			}
+		}
+	}
+
+	if (id) {
+		struct wlr_xwayland_remove_startup_info_event data = { id, ev->window };
+		wlr_log(WLR_DEBUG, "Got startup id: %s", id);
+		wl_signal_emit_mutable(&xwm->xwayland->events.remove_startup_info, &data);
+		WLR_xwayland_xwm_c_pending_startup_id_destroy(curr);
+	}
+}
+
+static void WLR_xwayland_xwm_c_xwm_handle_wm_change_state_message(struct wlr_xwm *xwm,
+		xcb_client_message_event_t *ev) {
+	struct wlr_xwayland_surface *xsurface = WLR_xwayland_xwm_c_lookup_surface(xwm, ev->window);
+	uint32_t detail = ev->data.data32[0];
+
+	if (xsurface == NULL) {
+		return;
+	}
+
+	bool minimize;
+	if (detail == XCB_ICCCM_WM_STATE_ICONIC) {
+		minimize = true;
+	} else if (detail == XCB_ICCCM_WM_STATE_NORMAL) {
+		minimize = false;
+	} else {
+		wlr_log(WLR_DEBUG, "unhandled wm_change_state event %u", detail);
+		return;
+	}
+
+	struct wlr_xwayland_minimize_event minimize_event = {
+		.surface = xsurface,
+		.minimize = minimize,
+	};
+	wl_signal_emit_mutable(&xsurface->events.request_minimize, &minimize_event);
+}
+
+static void WLR_xwayland_xwm_c_xwm_handle_client_message(struct wlr_xwm *xwm,
+		xcb_client_message_event_t *ev) {
+	if (ev->type == xwm->atoms[WL_SURFACE_ID]) {
+		WLR_xwayland_xwm_c_xwm_handle_surface_id_message(xwm, ev);
+	} else if (ev->type == xwm->atoms[WL_SURFACE_SERIAL]) {
+		WLR_xwayland_xwm_c_xwm_handle_surface_serial_message(xwm, ev);
+	} else if (ev->type == xwm->atoms[NET_WM_STATE]) {
+		WLR_xwayland_xwm_c_xwm_handle_net_wm_state_message(xwm, ev);
+	} else if (ev->type == xwm->atoms[NET_WM_MOVERESIZE]) {
+		WLR_xwayland_xwm_c_xwm_handle_net_wm_moveresize_message(xwm, ev);
+	} else if (ev->type == xwm->atoms[WM_PROTOCOLS]) {
+		WLR_xwayland_xwm_c_xwm_handle_wm_protocols_message(xwm, ev);
+	} else if (ev->type == xwm->atoms[NET_ACTIVE_WINDOW]) {
+		WLR_xwayland_xwm_c_xwm_handle_net_active_window_message(xwm, ev);
+	} else if (ev->type == xwm->atoms[NET_CLOSE_WINDOW]) {
+		WLR_xwayland_xwm_c_xwm_handle_net_close_window_message(xwm, ev);
+	} else if (ev->type == xwm->atoms[NET_STARTUP_INFO] ||
+			ev->type == xwm->atoms[NET_STARTUP_INFO_BEGIN]) {
+		WLR_xwayland_xwm_c_xwm_handle_net_startup_info_message(xwm, ev);
+	} else if (ev->type == xwm->atoms[WM_CHANGE_STATE]) {
+		WLR_xwayland_xwm_c_xwm_handle_wm_change_state_message(xwm, ev);
+	} else if (!xwm_handle_selection_client_message(xwm, ev) &&
+			wlr_log_get_verbosity() >= WLR_DEBUG) {
+		char *type_name = xwm_get_atom_name(xwm, ev->type);
+		wlr_log(WLR_DEBUG, "unhandled x11 client message %" PRIu32 " (%s)", ev->type,
+			type_name ? type_name : "(null)");
+		free(type_name);
+	}
+}
+
+static bool WLR_xwayland_xwm_c_validate_focus_serial(uint16_t last_focus_seq, uint16_t event_seq) {
+	uint16_t rev_dist = event_seq - last_focus_seq;
+	if (rev_dist >= UINT16_MAX / 2) {
+		// Probably overflow or too old
+		return false;
+	}
+
+	return true;
+}
+
+static void WLR_xwayland_xwm_c_xwm_handle_focus_in(struct wlr_xwm *xwm,
+		xcb_focus_in_event_t *ev) {
+	// Ignore pointer focus change events
+	if (ev->detail == XCB_NOTIFY_DETAIL_POINTER) {
+		return;
+	}
+
+	// Do not interfere with keyboard grabs, but notify the
+	// compositor. Note that many legitimate X11 applications use
+	// keyboard grabs to "steal" focus for e.g. popup menus.
+	struct wlr_xwayland_surface *xsurface = WLR_xwayland_xwm_c_lookup_surface(xwm, ev->event);
+	if (ev->mode == XCB_NOTIFY_MODE_GRAB) {
+		if (xsurface) {
+			wl_signal_emit_mutable(&xsurface->events.grab_focus, NULL);
+		}
+		return;
+	}
+	if (ev->mode == XCB_NOTIFY_MODE_UNGRAB) {
+		/* Do we need an ungrab_focus event? */
+		return;
+	}
+
+	// Ignore any out-of-date FocusIn event (older than the last
+	// known WM-initiated focus change) to avoid race conditions.
+	// https://github.com/swaywm/wlroots/issues/2324
+	if (!WLR_xwayland_xwm_c_validate_focus_serial(xwm->last_focus_seq, ev->sequence)) {
+		return;
+	}
+
+	// Allow focus changes between surfaces belonging to the same
+	// application. Steam for example relies on this:
+	// https://github.com/swaywm/sway/issues/1865
+	if (xsurface && ((xwm->focus_surface && xsurface->pid == xwm->focus_surface->pid) ||
+			(xwm->offered_focus && xsurface->pid == xwm->offered_focus->pid))) {
+		WLR_xwayland_xwm_c_xwm_set_focused_window(xwm, xsurface);
+		wl_signal_emit_mutable(&xsurface->events.focus_in, NULL);
+	} else {
+		// Try to prevent clients from changing focus between
+		// applications, by refocusing the previous surface.
+		WLR_xwayland_xwm_c_xwm_focus_window(xwm, xwm->focus_surface);
+	}
+}
+
+static void WLR_xwayland_xwm_c_xwm_handle_xcb_error(struct wlr_xwm *xwm, xcb_value_error_t *ev) {
+#if HAVE_XCB_ERRORS
+	const char *major_name =
+		xcb_errors_get_name_for_major_code(xwm->errors_context,
+			ev->major_opcode);
+	if (!major_name) {
+		wlr_log(WLR_DEBUG, "xcb error happened, but could not get major name");
+		goto log_raw;
+	}
+
+	const char *minor_name =
+		xcb_errors_get_name_for_minor_code(xwm->errors_context,
+			ev->major_opcode, ev->minor_opcode);
+
+	const char *extension;
+	const char *error_name =
+		xcb_errors_get_name_for_error(xwm->errors_context,
+			ev->error_code, &extension);
+	if (!error_name) {
+		wlr_log(WLR_DEBUG, "xcb error happened, but could not get error name");
+		goto log_raw;
+	}
+
+	wlr_log(WLR_ERROR, "xcb error: op %s (%s), code %s (%s), sequence %"PRIu16", value %"PRIu32,
+		major_name, minor_name ? minor_name : "no minor",
+		error_name, extension ? extension : "no extension",
+		ev->sequence, ev->bad_value);
+
+	return;
+log_raw:
+#endif
+	wlr_log(WLR_ERROR,
+		"xcb error: op %"PRIu8":%"PRIu16", code %"PRIu8", sequence %"PRIu16", value %"PRIu32,
+		ev->major_opcode, ev->minor_opcode, ev->error_code,
+		ev->sequence, ev->bad_value);
+
+}
+
+static void WLR_xwayland_xwm_c_xwm_handle_unhandled_event(struct wlr_xwm *xwm, xcb_generic_event_t *ev) {
+#if HAVE_XCB_ERRORS
+	const char *extension;
+	const char *event_name =
+		xcb_errors_get_name_for_xcb_event(xwm->errors_context,
+			ev, &extension);
+	if (!event_name) {
+		wlr_log(WLR_DEBUG, "no name for unhandled event: %u",
+			ev->response_type);
+		return;
+	}
+
+	wlr_log(WLR_DEBUG, "unhandled X11 event: %s (%u)", event_name, ev->response_type);
+#else
+	wlr_log(WLR_DEBUG, "unhandled X11 event: %u", ev->response_type);
+#endif
+}
+
+static int WLR_xwayland_xwm_c_read_x11_events(struct wlr_xwm *xwm) {
+	int count = 0;
+
+	xcb_generic_event_t *event;
+	while ((event = xcb_poll_for_event(xwm->xcb_conn))) {
+		count++;
+
+		if (xwm->xwayland->user_event_handler &&
+				xwm->xwayland->user_event_handler(xwm->xwayland, event)) {
+			free(event);
+			continue;
+		}
+
+		if (xwm_handle_selection_event(xwm, event)) {
+			free(event);
+			continue;
+		}
+
+		if (xwm->shape_input_supported &&
+				(event->response_type & XCB_EVENT_RESPONSE_TYPE_MASK) ==
+					xwm->shape->first_event + XCB_SHAPE_NOTIFY) {
+			WLR_xwayland_xwm_c_xwm_handle_shape_notify(xwm, (xcb_shape_notify_event_t *)event);
+			free(event);
+			continue;
+		}
+
+		switch (event->response_type & XCB_EVENT_RESPONSE_TYPE_MASK) {
+		case XCB_CREATE_NOTIFY:
+			WLR_xwayland_xwm_c_xwm_handle_create_notify(xwm, (xcb_create_notify_event_t *)event);
+			break;
+		case XCB_DESTROY_NOTIFY:
+			WLR_xwayland_xwm_c_xwm_handle_destroy_notify(xwm, (xcb_destroy_notify_event_t *)event);
+			break;
+		case XCB_CONFIGURE_REQUEST:
+			WLR_xwayland_xwm_c_xwm_handle_configure_request(xwm,
+				(xcb_configure_request_event_t *)event);
+			break;
+		case XCB_CONFIGURE_NOTIFY:
+			WLR_xwayland_xwm_c_xwm_handle_configure_notify(xwm,
+				(xcb_configure_notify_event_t *)event);
+			break;
+		case XCB_MAP_REQUEST:
+			WLR_xwayland_xwm_c_xwm_handle_map_request(xwm, (xcb_map_request_event_t *)event);
+			break;
+		case XCB_MAP_NOTIFY:
+			WLR_xwayland_xwm_c_xwm_handle_map_notify(xwm, (xcb_map_notify_event_t *)event);
+			break;
+		case XCB_UNMAP_NOTIFY:
+			WLR_xwayland_xwm_c_xwm_handle_unmap_notify(xwm, (xcb_unmap_notify_event_t *)event);
+			break;
+		case XCB_PROPERTY_NOTIFY:
+			WLR_xwayland_xwm_c_xwm_handle_property_notify(xwm,
+				(xcb_property_notify_event_t *)event);
+			break;
+		case XCB_CLIENT_MESSAGE:
+			WLR_xwayland_xwm_c_xwm_handle_client_message(xwm, (xcb_client_message_event_t *)event);
+			break;
+		case XCB_FOCUS_IN:
+			WLR_xwayland_xwm_c_xwm_handle_focus_in(xwm, (xcb_focus_in_event_t *)event);
+			break;
+		case 0:
+			WLR_xwayland_xwm_c_xwm_handle_xcb_error(xwm, (xcb_value_error_t *)event);
+			break;
+		default:
+			WLR_xwayland_xwm_c_xwm_handle_unhandled_event(xwm, event);
+			break;
+		}
+		free(event);
+	}
+
+	return count;
+}
+
+static int WLR_xwayland_xwm_c_x11_event_handler(int fd, uint32_t mask, void *data) {
+	struct wlr_xwm *xwm = data;
+
+	if ((mask & WL_EVENT_HANGUP) || (mask & WL_EVENT_ERROR)) {
+		xwm_destroy(xwm);
+		return 0;
+	}
+
+	int count = 0;
+	if (mask & WL_EVENT_READABLE) {
+		count = WLR_xwayland_xwm_c_read_x11_events(xwm);
+		if (count) {
+			xwm_schedule_flush(xwm);
+		}
+	}
+
+	if (mask & WL_EVENT_WRITABLE) {
+		// xcb_flush() always blocks until it's written all pending requests,
+		// but it's the only thing we have
+		xcb_flush(xwm->xcb_conn);
+		wl_event_source_fd_update(xwm->event_source, WL_EVENT_READABLE);
+	}
+
+	return count;
+}
+
+static void WLR_xwayland_xwm_c_handle_compositor_new_surface(struct wl_listener *listener,
+		void *data) {
+	struct wlr_xwm *xwm =
+		wl_container_of(listener, xwm, compositor_new_surface);
+	struct wlr_surface *surface = data;
+
+	struct wl_client *client = wl_resource_get_client(surface->resource);
+	if (client != xwm->xwayland->server->client) {
+		return;
+	}
+
+	wlr_log(WLR_DEBUG, "New xwayland surface: %p", surface);
+
+	uint32_t surface_id = wl_resource_get_id(surface->resource);
+	struct wlr_xwayland_surface *xsurface;
+	wl_list_for_each(xsurface, &xwm->unpaired_surfaces, unpaired_link) {
+		if (xsurface->surface_id == surface_id) {
+			WLR_xwayland_xwm_c_xwayland_surface_associate(xwm, xsurface, surface);
+			xwm_schedule_flush(xwm);
+			return;
+		}
+	}
+}
+
+static void WLR_xwayland_xwm_c_handle_compositor_destroy(struct wl_listener *listener,
+		void *data) {
+	struct wlr_xwm *xwm =
+		wl_container_of(listener, xwm, compositor_destroy);
+	wl_list_remove(&xwm->compositor_new_surface.link);
+	wl_list_remove(&xwm->compositor_destroy.link);
+	wl_list_init(&xwm->compositor_new_surface.link);
+	wl_list_init(&xwm->compositor_destroy.link);
+}
+
+static void WLR_xwayland_xwm_c_handle_shell_v1_new_surface(struct wl_listener *listener,
+		void *data) {
+	struct wlr_xwm *xwm = wl_container_of(listener, xwm, shell_v1_new_surface);
+	struct wlr_xwayland_surface_v1 *shell_surface = data;
+
+	struct wlr_xwayland_surface *xsurface;
+	wl_list_for_each(xsurface, &xwm->unpaired_surfaces, unpaired_link) {
+		if (xsurface->serial == shell_surface->serial) {
+			WLR_xwayland_xwm_c_xwayland_surface_associate(xwm, xsurface, shell_surface->surface);
+			return;
+		}
+	}
+}
+
+static void WLR_xwayland_xwm_c_handle_shell_v1_destroy(struct wl_listener *listener,
+		void *data) {
+	struct wlr_xwm *xwm =
+		wl_container_of(listener, xwm, shell_v1_destroy);
+	wl_list_remove(&xwm->shell_v1_new_surface.link);
+	wl_list_remove(&xwm->shell_v1_destroy.link);
+	wl_list_init(&xwm->shell_v1_new_surface.link);
+	wl_list_init(&xwm->shell_v1_destroy.link);
+}
+
+void wlr_xwayland_surface_activate(struct wlr_xwayland_surface *xsurface,
+		bool activated) {
+	struct wlr_xwayland_surface *focused = xsurface->xwm->focus_surface;
+	if (activated) {
+		WLR_xwayland_xwm_c_xwm_surface_activate(xsurface->xwm, xsurface);
+	} else if (focused == xsurface) {
+		WLR_xwayland_xwm_c_xwm_surface_activate(xsurface->xwm, NULL);
+	}
+}
+
+void wlr_xwayland_surface_configure(struct wlr_xwayland_surface *xsurface,
+		int16_t x, int16_t y, uint16_t width, uint16_t height) {
+	int old_w = xsurface->width;
+	int old_h = xsurface->height;
+
+	xsurface->x = x;
+	xsurface->y = y;
+	xsurface->width = width;
+	xsurface->height = height;
+
+	struct wlr_xwm *xwm = xsurface->xwm;
+	uint32_t mask = XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y |
+		XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT |
+		XCB_CONFIG_WINDOW_BORDER_WIDTH;
+	uint32_t values[] = {x, y, width, height, 0};
+	xcb_configure_window(xwm->xcb_conn, xsurface->window_id, mask, values);
+
+	// If the window size did not change, then we cannot rely on
+	// the X server to generate a ConfigureNotify event. Instead,
+	// we are supposed to send a synthetic event. See ICCCM part
+	// 4.1.5. But we ignore override-redirect windows as ICCCM does
+	// not apply to them.
+	if (width == old_w && height == old_h && !xsurface->override_redirect) {
+		xcb_configure_notify_event_t configure_notify = {
+			.response_type = XCB_CONFIGURE_NOTIFY,
+			.event = xsurface->window_id,
+			.window = xsurface->window_id,
+			.x = x,
+			.y = y,
+			.width = width,
+			.height = height,
+		};
+
+		xwm_send_event_with_size(xwm->xcb_conn, 0, xsurface->window_id,
+			XCB_EVENT_MASK_STRUCTURE_NOTIFY,
+			&configure_notify,
+			sizeof(configure_notify));
+	}
+
+	xwm_schedule_flush(xwm);
+}
+
+void wlr_xwayland_surface_close(struct wlr_xwayland_surface *xsurface) {
+	struct wlr_xwm *xwm = xsurface->xwm;
+
+	bool supports_delete = false;
+	for (size_t i = 0; i < xsurface->protocols_len; i++) {
+		if (xsurface->protocols[i] == xwm->atoms[WM_DELETE_WINDOW]) {
+			supports_delete = true;
+			break;
+		}
+	}
+
+	if (supports_delete) {
+		xcb_client_message_data_t message_data = {0};
+		message_data.data32[0] = xwm->atoms[WM_DELETE_WINDOW];
+		message_data.data32[1] = XCB_CURRENT_TIME;
+		WLR_xwayland_xwm_c_xwm_send_wm_message(xsurface, &message_data, XCB_EVENT_MASK_NO_EVENT);
+	} else {
+		xcb_kill_client(xwm->xcb_conn, xsurface->window_id);
+		xwm_schedule_flush(xwm);
+	}
+}
+
+void xwm_destroy(struct wlr_xwm *xwm) {
+	if (!xwm) {
+		return;
+	}
+
+	xwm_selection_finish(&xwm->clipboard_selection);
+	xwm_selection_finish(&xwm->primary_selection);
+	xwm_selection_finish(&xwm->dnd_selection);
+
+	xwm_seat_unlink_drag_handlers(xwm);
+
+	if (xwm->seat) {
+		if (xwm->seat->selection_source &&
+				data_source_is_xwayland(xwm->seat->selection_source)) {
+			wlr_seat_set_selection(xwm->seat, NULL,
+				wl_display_next_serial(xwm->xwayland->wl_display));
+		}
+
+		if (xwm->seat->primary_selection_source &&
+				primary_selection_source_is_xwayland(
+					xwm->seat->primary_selection_source)) {
+			wlr_seat_set_primary_selection(xwm->seat, NULL,
+				wl_display_next_serial(xwm->xwayland->wl_display));
+		}
+
+		wlr_xwayland_set_seat(xwm->xwayland, NULL);
+	}
+
+	if (xwm->cursor) {
+		xcb_free_cursor(xwm->xcb_conn, xwm->cursor);
+	}
+	if (xwm->colormap) {
+		xcb_free_colormap(xwm->xcb_conn, xwm->colormap);
+	}
+	if (xwm->no_focus_window) {
+		xcb_destroy_window(xwm->xcb_conn, xwm->no_focus_window);
+	}
+	if (xwm->window) {
+		xcb_destroy_window(xwm->xcb_conn, xwm->window);
+	}
+	if (xwm->event_source) {
+		wl_event_source_remove(xwm->event_source);
+	}
+#if HAVE_XCB_ERRORS
+	if (xwm->errors_context) {
+		xcb_errors_context_free(xwm->errors_context);
+	}
+#endif
+	struct wlr_xwayland_surface *xsurface, *tmp;
+	wl_list_for_each_safe(xsurface, tmp, &xwm->surfaces, link) {
+		WLR_xwayland_xwm_c_xwayland_surface_destroy(xsurface);
+	}
+	wl_list_for_each_safe(xsurface, tmp, &xwm->unpaired_surfaces, unpaired_link) {
+		WLR_xwayland_xwm_c_xwayland_surface_destroy(xsurface);
+	}
+	wl_list_remove(&xwm->compositor_new_surface.link);
+	wl_list_remove(&xwm->compositor_destroy.link);
+	wl_list_remove(&xwm->shell_v1_new_surface.link);
+	wl_list_remove(&xwm->shell_v1_destroy.link);
+	xcb_disconnect(xwm->xcb_conn);
+
+	struct pending_startup_id *pending, *next;
+	wl_list_for_each_safe(pending, next, &xwm->pending_startup_ids, link) {
+		WLR_xwayland_xwm_c_pending_startup_id_destroy(pending);
+	}
+
+	xwm->xwayland->xwm = NULL;
+	free(xwm);
+}
+
+static void WLR_xwayland_xwm_c_xwm_get_resources(struct wlr_xwm *xwm) {
+	xcb_prefetch_extension_data(xwm->xcb_conn, &xcb_xfixes_id);
+	xcb_prefetch_extension_data(xwm->xcb_conn, &xcb_composite_id);
+	xcb_prefetch_extension_data(xwm->xcb_conn, &xcb_res_id);
+	xcb_prefetch_extension_data(xwm->xcb_conn, &xcb_shape_id);
+
+	size_t i;
+	xcb_intern_atom_cookie_t cookies[ATOM_LAST];
+
+	for (i = 0; i < ATOM_LAST; i++) {
+		cookies[i] =
+			xcb_intern_atom(xwm->xcb_conn, 0, strlen(WLR_xwayland_xwm_c_atom_map[i]), WLR_xwayland_xwm_c_atom_map[i]);
+	}
+	for (i = 0; i < ATOM_LAST; i++) {
+		xcb_generic_error_t *error;
+		xcb_intern_atom_reply_t *reply =
+			xcb_intern_atom_reply(xwm->xcb_conn, cookies[i], &error);
+		if (reply && !error) {
+			xwm->atoms[i] = reply->atom;
+		}
+		free(reply);
+
+		if (error) {
+			wlr_log(WLR_ERROR, "could not resolve atom %s, x11 error code %d",
+				WLR_xwayland_xwm_c_atom_map[i], error->error_code);
+			free(error);
+			return;
+		}
+	}
+
+	xwm->xfixes = xcb_get_extension_data(xwm->xcb_conn, &xcb_xfixes_id);
+
+	if (!xwm->xfixes || !xwm->xfixes->present) {
+		wlr_log(WLR_DEBUG, "xfixes not available");
+	}
+
+	xcb_xfixes_query_version_cookie_t xfixes_cookie;
+	xcb_xfixes_query_version_reply_t *xfixes_reply;
+	xfixes_cookie =
+		xcb_xfixes_query_version(xwm->xcb_conn, XCB_XFIXES_MAJOR_VERSION,
+			XCB_XFIXES_MINOR_VERSION);
+	xfixes_reply =
+		xcb_xfixes_query_version_reply(xwm->xcb_conn, xfixes_cookie, NULL);
+
+	wlr_log(WLR_DEBUG, "xfixes version: %" PRIu32 ".%" PRIu32,
+		xfixes_reply->major_version, xfixes_reply->minor_version);
+	xwm->xfixes_major_version = xfixes_reply->major_version;
+
+	free(xfixes_reply);
+
+	xwm->shape = xcb_get_extension_data(xwm->xcb_conn, &xcb_shape_id);
+	if (!xwm->shape || !xwm->shape->present) {
+		wlr_log(WLR_DEBUG, "shape not available");
+	} else {
+		xcb_shape_query_version_cookie_t shape_cookie =
+			xcb_shape_query_version(xwm->xcb_conn);
+		xcb_shape_query_version_reply_t *shape_reply =
+			xcb_shape_query_version_reply(xwm->xcb_conn, shape_cookie, NULL);
+		if (shape_reply != NULL) {
+			wlr_log(WLR_DEBUG, "shape version: %" PRIu16 ".%" PRIu16,
+				shape_reply->major_version, shape_reply->minor_version);
+			// Input regions were added in Shape version 1.1.
+			xwm->shape_input_supported = shape_reply->major_version > 1 ||
+				(shape_reply->major_version == 1 &&
+					shape_reply->minor_version >= 1);
+		}
+		free(shape_reply);
+		if (!xwm->shape_input_supported) {
+			wlr_log(WLR_DEBUG, "shape input regions are not supported");
+		}
+	}
+
+	const xcb_query_extension_reply_t *xres =
+		xcb_get_extension_data(xwm->xcb_conn, &xcb_res_id);
+	if (!xres || !xres->present) {
+		return;
+	}
+
+	xcb_res_query_version_cookie_t xres_cookie =
+		xcb_res_query_version(xwm->xcb_conn, XCB_RES_MAJOR_VERSION,
+			XCB_RES_MINOR_VERSION);
+	xcb_res_query_version_reply_t *xres_reply =
+		xcb_res_query_version_reply(xwm->xcb_conn, xres_cookie, NULL);
+	if (xres_reply == NULL) {
+		return;
+	}
+
+	wlr_log(WLR_DEBUG, "xres version: %" PRIu32 ".%" PRIu32,
+		xres_reply->server_major, xres_reply->server_minor);
+	if (xres_reply->server_major > 1 ||
+			(xres_reply->server_major == 1 && xres_reply->server_minor >= 2)) {
+		xwm->xres = xres;
+	}
+	free(xres_reply);
+}
+
+static void WLR_xwayland_xwm_c_xwm_create_wm_window(struct wlr_xwm *xwm) {
+	static const char name[] = "wlroots wm";
+
+	xwm->window = xcb_generate_id(xwm->xcb_conn);
+
+	xcb_create_window(xwm->xcb_conn,
+		XCB_COPY_FROM_PARENT,
+		xwm->window,
+		xwm->screen->root,
+		0, 0,
+		10, 10,
+		0,
+		XCB_WINDOW_CLASS_INPUT_OUTPUT,
+		xwm->screen->root_visual,
+		0, NULL);
+
+	xcb_change_property(xwm->xcb_conn,
+		XCB_PROP_MODE_REPLACE,
+		xwm->window,
+		xwm->atoms[NET_WM_NAME],
+		xwm->atoms[UTF8_STRING],
+		8, // format
+		strlen(name), name);
+
+	xcb_change_property(xwm->xcb_conn,
+		XCB_PROP_MODE_REPLACE,
+		xwm->screen->root,
+		xwm->atoms[NET_SUPPORTING_WM_CHECK],
+		XCB_ATOM_WINDOW,
+		32, // format
+		1, &xwm->window);
+
+	xcb_change_property(xwm->xcb_conn,
+		XCB_PROP_MODE_REPLACE,
+		xwm->window,
+		xwm->atoms[NET_SUPPORTING_WM_CHECK],
+		XCB_ATOM_WINDOW,
+		32, // format
+		1, &xwm->window);
+
+	xcb_set_selection_owner(xwm->xcb_conn,
+		xwm->window,
+		xwm->atoms[WM_S0],
+		XCB_CURRENT_TIME);
+
+	xcb_set_selection_owner(xwm->xcb_conn,
+		xwm->window,
+		xwm->atoms[NET_WM_CM_S0],
+		XCB_CURRENT_TIME);
+}
+
+static void WLR_xwayland_xwm_c_xwm_create_no_focus_window(struct wlr_xwm *xwm) {
+	xwm->no_focus_window = xcb_generate_id(xwm->xcb_conn);
+
+	uint32_t values[2] = {
+		1,
+		XCB_EVENT_MASK_KEY_PRESS |
+			XCB_EVENT_MASK_KEY_RELEASE |
+			XCB_EVENT_MASK_FOCUS_CHANGE
+	};
+	xcb_create_window(xwm->xcb_conn,
+		XCB_COPY_FROM_PARENT,
+		xwm->no_focus_window,
+		xwm->screen->root,
+		-100, -100,
+		1, 1,
+		0,
+		XCB_WINDOW_CLASS_COPY_FROM_PARENT,
+		XCB_COPY_FROM_PARENT,
+		XCB_CW_OVERRIDE_REDIRECT |
+			XCB_CW_EVENT_MASK,
+		values);
+
+	xcb_map_window(xwm->xcb_conn, xwm->no_focus_window);
+}
+
+// TODO use me to support 32 bit color somehow
+static void WLR_xwayland_xwm_c_xwm_get_visual_and_colormap(struct wlr_xwm *xwm) {
+	xcb_depth_iterator_t d_iter;
+	xcb_visualtype_iterator_t vt_iter;
+	xcb_visualtype_t *visualtype;
+
+	d_iter = xcb_screen_allowed_depths_iterator(xwm->screen);
+	visualtype = NULL;
+	while (d_iter.rem > 0) {
+		if (d_iter.data->depth == 32) {
+			vt_iter = xcb_depth_visuals_iterator(d_iter.data);
+			visualtype = vt_iter.data;
+			break;
+		}
+
+		xcb_depth_next(&d_iter);
+	}
+
+	if (visualtype == NULL) {
+		wlr_log(WLR_DEBUG, "No 32 bit visualtype\n");
+		return;
+	}
+
+	xwm->visual_id = visualtype->visual_id;
+	xwm->colormap = xcb_generate_id(xwm->xcb_conn);
+	xcb_create_colormap(xwm->xcb_conn,
+		XCB_COLORMAP_ALLOC_NONE,
+		xwm->colormap,
+		xwm->screen->root,
+		xwm->visual_id);
+}
+
+static void WLR_xwayland_xwm_c_xwm_get_render_format(struct wlr_xwm *xwm) {
+	xcb_render_query_pict_formats_cookie_t cookie =
+		xcb_render_query_pict_formats(xwm->xcb_conn);
+	xcb_render_query_pict_formats_reply_t *reply =
+		xcb_render_query_pict_formats_reply(xwm->xcb_conn, cookie, NULL);
+	if (!reply) {
+		wlr_log(WLR_ERROR, "Did not get any reply from xcb_render_query_pict_formats");
+		return;
+	}
+	xcb_render_pictforminfo_iterator_t iter =
+		xcb_render_query_pict_formats_formats_iterator(reply);
+	xcb_render_pictforminfo_t *format = NULL;
+	while (iter.rem > 0) {
+		if (iter.data->depth == 32) {
+			format = iter.data;
+			break;
+		}
+
+		xcb_render_pictforminfo_next(&iter);
+	}
+
+	if (format == NULL) {
+		wlr_log(WLR_DEBUG, "No 32 bit render format");
+		free(reply);
+		return;
+	}
+
+	xwm->render_format_id = format->id;
+	free(reply);
+}
+
+void xwm_set_cursor(struct wlr_xwm *xwm, struct wlr_buffer *buffer,
+		int32_t hotspot_x, int32_t hotspot_y) {
+	if (!xwm->render_format_id) {
+		wlr_log(WLR_ERROR, "Cannot set xwm cursor: no render format available");
+		return;
+	}
+	if (xwm->cursor) {
+		xcb_free_cursor(xwm->xcb_conn, xwm->cursor);
+	}
+
+	void *pixels = NULL;
+	uint32_t format = DRM_FORMAT_INVALID;
+	size_t stride = 0;
+	if (!wlr_buffer_begin_data_ptr_access(buffer, WLR_BUFFER_DATA_PTR_ACCESS_READ,
+			&pixels, &format, &stride)) {
+		return;
+	}
+
+	if (format != DRM_FORMAT_ARGB8888) {
+		wlr_buffer_end_data_ptr_access(buffer);
+		wlr_log(WLR_ERROR, "Only ARGB8888 is supported for Xwayland cursors");
+		return;
+	}
+	int depth = 32;
+
+	xcb_pixmap_t pix = xcb_generate_id(xwm->xcb_conn);
+	xcb_create_pixmap(xwm->xcb_conn, depth, pix, xwm->screen->root, buffer->width,
+		buffer->height);
+
+	xcb_render_picture_t pic = xcb_generate_id(xwm->xcb_conn);
+	xcb_render_create_picture(xwm->xcb_conn, pic, pix, xwm->render_format_id,
+		0, 0);
+
+	xcb_gcontext_t gc = xcb_generate_id(xwm->xcb_conn);
+	xcb_create_gc(xwm->xcb_conn, gc, pix, 0, NULL);
+
+	xcb_put_image(xwm->xcb_conn, XCB_IMAGE_FORMAT_Z_PIXMAP, pix, gc,
+		buffer->width, buffer->height, 0, 0, 0, depth, stride * buffer->height,
+		pixels);
+	xcb_free_gc(xwm->xcb_conn, gc);
+
+	wlr_buffer_end_data_ptr_access(buffer);
+
+	xwm->cursor = xcb_generate_id(xwm->xcb_conn);
+	xcb_render_create_cursor(xwm->xcb_conn, xwm->cursor, pic, hotspot_x,
+		hotspot_y);
+	xcb_free_pixmap(xwm->xcb_conn, pix);
+	xcb_render_free_picture(xwm->xcb_conn, pic);
+
+	uint32_t values[] = {xwm->cursor};
+	xcb_change_window_attributes(xwm->xcb_conn, xwm->screen->root,
+		XCB_CW_CURSOR, values);
+	xwm_schedule_flush(xwm);
+}
+
+struct wlr_xwm *xwm_create(struct wlr_xwayland *xwayland, int wm_fd) {
+	struct wlr_xwm *xwm = calloc(1, sizeof(*xwm));
+	if (xwm == NULL) {
+		close(wm_fd);
+		return NULL;
+	}
+
+	xwm->xwayland = xwayland;
+	wl_list_init(&xwm->surfaces);
+	wl_list_init(&xwm->surfaces_in_stack_order);
+	wl_list_init(&xwm->unpaired_surfaces);
+	wl_list_init(&xwm->pending_startup_ids);
+	wl_list_init(&xwm->seat_drag_source_destroy.link);
+	wl_list_init(&xwm->drag_focus_destroy.link);
+	wl_list_init(&xwm->drop_focus_destroy.link);
+
+	xwm->ping_timeout = 10000;
+
+	// xcb_connect_to_fd takes ownership of the FD regardless of success/failure
+	xwm->xcb_conn = xcb_connect_to_fd(wm_fd, NULL);
+
+	int rc = xcb_connection_has_error(xwm->xcb_conn);
+	if (rc) {
+		wlr_log(WLR_ERROR, "xcb connect failed: %d", rc);
+		xcb_disconnect(xwm->xcb_conn);
+		free(xwm);
+		return NULL;
+	}
+
+#if HAVE_XCB_ERRORS
+	if (xcb_errors_context_new(xwm->xcb_conn, &xwm->errors_context)) {
+		wlr_log(WLR_ERROR, "Could not allocate error context");
+		xwm_destroy(xwm);
+		return NULL;
+	}
+#endif
+
+	xcb_screen_iterator_t screen_iterator =
+		xcb_setup_roots_iterator(xcb_get_setup(xwm->xcb_conn));
+	xwm->screen = screen_iterator.data;
+
+	struct wl_event_loop *event_loop =
+		wl_display_get_event_loop(xwayland->wl_display);
+	xwm->event_source = wl_event_loop_add_fd(event_loop, wm_fd,
+		WL_EVENT_READABLE, WLR_xwayland_xwm_c_x11_event_handler, xwm);
+	wl_event_source_check(xwm->event_source);
+
+	WLR_xwayland_xwm_c_xwm_get_resources(xwm);
+	WLR_xwayland_xwm_c_xwm_get_visual_and_colormap(xwm);
+	WLR_xwayland_xwm_c_xwm_get_render_format(xwm);
+
+	uint32_t values[] = {
+		XCB_EVENT_MASK_SUBSTRUCTURE_NOTIFY |
+			XCB_EVENT_MASK_SUBSTRUCTURE_REDIRECT |
+			XCB_EVENT_MASK_PROPERTY_CHANGE,
+	};
+	xcb_change_window_attributes(xwm->xcb_conn,
+		xwm->screen->root,
+		XCB_CW_EVENT_MASK,
+		values);
+
+	xcb_composite_redirect_subwindows(xwm->xcb_conn,
+		xwm->screen->root,
+		XCB_COMPOSITE_REDIRECT_MANUAL);
+
+	xcb_atom_t supported[] = {
+		xwm->atoms[NET_WM_STATE],
+		xwm->atoms[NET_ACTIVE_WINDOW],
+		xwm->atoms[NET_CLOSE_WINDOW],
+		xwm->atoms[NET_WM_MOVERESIZE],
+		xwm->atoms[NET_WM_STATE_FOCUSED],
+		xwm->atoms[NET_WM_STATE_MODAL],
+		xwm->atoms[NET_WM_STATE_FULLSCREEN],
+		xwm->atoms[NET_WM_STATE_MAXIMIZED_VERT],
+		xwm->atoms[NET_WM_STATE_MAXIMIZED_HORZ],
+		xwm->atoms[NET_WM_STATE_HIDDEN],
+		xwm->atoms[NET_WM_STATE_STICKY],
+		xwm->atoms[NET_WM_STATE_SHADED],
+		xwm->atoms[NET_WM_STATE_SKIP_TASKBAR],
+		xwm->atoms[NET_WM_STATE_SKIP_PAGER],
+		xwm->atoms[NET_WM_STATE_ABOVE],
+		xwm->atoms[NET_WM_STATE_BELOW],
+		xwm->atoms[NET_WM_STATE_DEMANDS_ATTENTION],
+		xwm->atoms[NET_CLIENT_LIST],
+		xwm->atoms[NET_CLIENT_LIST_STACKING],
+	};
+	xcb_change_property(xwm->xcb_conn,
+		XCB_PROP_MODE_REPLACE,
+		xwm->screen->root,
+		xwm->atoms[NET_SUPPORTED],
+		XCB_ATOM_ATOM,
+		32,
+		sizeof(supported)/sizeof(*supported),
+		supported);
+
+	if (xwm->xwayland->server->options.terminate_delay > 0 &&
+			xwm->xfixes_major_version >= 6) {
+		xcb_xfixes_set_client_disconnect_mode(xwm->xcb_conn,
+			XCB_XFIXES_CLIENT_DISCONNECT_FLAGS_TERMINATE);
+	}
+
+	xcb_flush(xwm->xcb_conn);
+
+	WLR_xwayland_xwm_c_xwm_set_net_active_window(xwm, XCB_WINDOW_NONE);
+
+	xwm_selection_init(&xwm->clipboard_selection, xwm, xwm->atoms[CLIPBOARD]);
+	xwm_selection_init(&xwm->primary_selection, xwm, xwm->atoms[PRIMARY]);
+	xwm_selection_init(&xwm->dnd_selection, xwm, xwm->atoms[DND_SELECTION]);
+
+	xwm->compositor_new_surface.notify = WLR_xwayland_xwm_c_handle_compositor_new_surface;
+	wl_signal_add(&xwayland->compositor->events.new_surface,
+		&xwm->compositor_new_surface);
+	xwm->compositor_destroy.notify = WLR_xwayland_xwm_c_handle_compositor_destroy;
+	wl_signal_add(&xwayland->compositor->events.destroy,
+		&xwm->compositor_destroy);
+
+	xwm->shell_v1_new_surface.notify = WLR_xwayland_xwm_c_handle_shell_v1_new_surface;
+	wl_signal_add(&xwayland->shell_v1->events.new_surface,
+		&xwm->shell_v1_new_surface);
+	xwm->shell_v1_destroy.notify = WLR_xwayland_xwm_c_handle_shell_v1_destroy;
+	wl_signal_add(&xwayland->shell_v1->events.destroy,
+		&xwm->shell_v1_destroy);
+
+	WLR_xwayland_xwm_c_xwm_create_wm_window(xwm);
+	WLR_xwayland_xwm_c_xwm_create_no_focus_window(xwm);
+
+	xcb_flush(xwm->xcb_conn);
+
+	return xwm;
+}
+
+void wlr_xwayland_surface_set_withdrawn(struct wlr_xwayland_surface *surface,
+		bool withdrawn) {
+	surface->withdrawn = withdrawn;
+	WLR_xwayland_xwm_c_xsurface_set_wm_state(surface);
+	WLR_xwayland_xwm_c_xsurface_set_net_wm_state(surface);
+	xwm_schedule_flush(surface->xwm);
+}
+
+void wlr_xwayland_surface_set_minimized(struct wlr_xwayland_surface *surface,
+		bool minimized) {
+	surface->minimized = minimized;
+	WLR_xwayland_xwm_c_xsurface_set_wm_state(surface);
+	WLR_xwayland_xwm_c_xsurface_set_net_wm_state(surface);
+	xwm_schedule_flush(surface->xwm);
+}
+
+void wlr_xwayland_surface_set_maximized(struct wlr_xwayland_surface *surface,
+		bool maximized_horz, bool maximized_vert) {
+	surface->maximized_horz = maximized_horz;
+	surface->maximized_vert = maximized_vert;
+	WLR_xwayland_xwm_c_xsurface_set_net_wm_state(surface);
+	xwm_schedule_flush(surface->xwm);
+}
+
+void wlr_xwayland_surface_set_fullscreen(struct wlr_xwayland_surface *surface,
+		bool fullscreen) {
+	surface->fullscreen = fullscreen;
+	WLR_xwayland_xwm_c_xsurface_set_net_wm_state(surface);
+	xwm_schedule_flush(surface->xwm);
+}
+
+void wlr_xwayland_surface_set_sticky(struct wlr_xwayland_surface *surface, bool sticky) {
+	surface->sticky = sticky;
+	WLR_xwayland_xwm_c_xsurface_set_net_wm_state(surface);
+	xwm_schedule_flush(surface->xwm);
+}
+
+void wlr_xwayland_surface_set_shaded(struct wlr_xwayland_surface *surface, bool shaded) {
+	surface->shaded = shaded;
+	WLR_xwayland_xwm_c_xsurface_set_net_wm_state(surface);
+	xwm_schedule_flush(surface->xwm);
+}
+
+void wlr_xwayland_surface_set_skip_taskbar(struct wlr_xwayland_surface *surface,
+		bool skip_taskbar) {
+	surface->skip_taskbar = skip_taskbar;
+	WLR_xwayland_xwm_c_xsurface_set_net_wm_state(surface);
+	xwm_schedule_flush(surface->xwm);
+}
+
+void wlr_xwayland_surface_set_skip_pager(struct wlr_xwayland_surface *surface,
+		bool skip_pager) {
+	surface->skip_pager = skip_pager;
+	WLR_xwayland_xwm_c_xsurface_set_net_wm_state(surface);
+	xwm_schedule_flush(surface->xwm);
+}
+
+void wlr_xwayland_surface_set_above(struct wlr_xwayland_surface *surface, bool above) {
+	surface->above = above;
+	WLR_xwayland_xwm_c_xsurface_set_net_wm_state(surface);
+	xwm_schedule_flush(surface->xwm);
+}
+
+void wlr_xwayland_surface_set_below(struct wlr_xwayland_surface *surface, bool below) {
+	surface->below = below;
+	WLR_xwayland_xwm_c_xsurface_set_net_wm_state(surface);
+	xwm_schedule_flush(surface->xwm);
+}
+
+void wlr_xwayland_surface_set_demands_attention(struct wlr_xwayland_surface *surface,
+		bool demands_attention) {
+	surface->demands_attention = demands_attention;
+	WLR_xwayland_xwm_c_xsurface_set_net_wm_state(surface);
+	xwm_schedule_flush(surface->xwm);
+}
+
+bool xwm_atoms_contains(struct wlr_xwm *xwm, xcb_atom_t *atoms,
+		size_t num_atoms, enum atom_name needle) {
+	xcb_atom_t atom = xwm->atoms[needle];
+
+	for (size_t i = 0; i < num_atoms; ++i) {
+		if (atom == atoms[i]) {
+			return true;
+		}
+	}
+
+	return false;
+}
+
+void wlr_xwayland_surface_ping(struct wlr_xwayland_surface *surface) {
+	if (surface->pinging) {
+		return;
+	}
+
+	// don't ping if client not supports
+	bool supports_ping = false;
+	for(size_t i = 0; i < surface->protocols_len; i++) {
+		if (surface->protocols[i] == surface->xwm->atoms[NET_WM_PING]) {
+			supports_ping = true;
+			break;
+		}
+	}
+	if (!supports_ping) {
+		return;
+	}
+
+	xcb_client_message_data_t data = { 0 };
+	data.data32[0] = surface->xwm->atoms[NET_WM_PING];
+	data.data32[1] = XCB_CURRENT_TIME;
+	data.data32[2] = surface->window_id;
+
+	WLR_xwayland_xwm_c_xwm_send_wm_message(surface, &data, XCB_EVENT_MASK_NO_EVENT);
+
+	wl_event_source_timer_update(surface->ping_timer,
+		surface->xwm->ping_timeout);
+	surface->pinging = true;
+}
+
+bool wlr_xwayland_surface_has_window_type(
+		const struct wlr_xwayland_surface *xsurface,
+		enum wlr_xwayland_net_wm_window_type window_type) {
+	static const enum atom_name atom_names[] = {
+		[WLR_XWAYLAND_NET_WM_WINDOW_TYPE_DESKTOP]       = NET_WM_WINDOW_TYPE_DESKTOP,
+		[WLR_XWAYLAND_NET_WM_WINDOW_TYPE_DOCK]          = NET_WM_WINDOW_TYPE_DOCK,
+		[WLR_XWAYLAND_NET_WM_WINDOW_TYPE_TOOLBAR]       = NET_WM_WINDOW_TYPE_TOOLBAR,
+		[WLR_XWAYLAND_NET_WM_WINDOW_TYPE_MENU]          = NET_WM_WINDOW_TYPE_MENU,
+		[WLR_XWAYLAND_NET_WM_WINDOW_TYPE_UTILITY]       = NET_WM_WINDOW_TYPE_UTILITY,
+		[WLR_XWAYLAND_NET_WM_WINDOW_TYPE_SPLASH]        = NET_WM_WINDOW_TYPE_SPLASH,
+		[WLR_XWAYLAND_NET_WM_WINDOW_TYPE_DIALOG]        = NET_WM_WINDOW_TYPE_DIALOG,
+		[WLR_XWAYLAND_NET_WM_WINDOW_TYPE_DROPDOWN_MENU] = NET_WM_WINDOW_TYPE_DROPDOWN_MENU,
+		[WLR_XWAYLAND_NET_WM_WINDOW_TYPE_POPUP_MENU]    = NET_WM_WINDOW_TYPE_POPUP_MENU,
+		[WLR_XWAYLAND_NET_WM_WINDOW_TYPE_TOOLTIP]       = NET_WM_WINDOW_TYPE_TOOLTIP,
+		[WLR_XWAYLAND_NET_WM_WINDOW_TYPE_NOTIFICATION]  = NET_WM_WINDOW_TYPE_NOTIFICATION,
+		[WLR_XWAYLAND_NET_WM_WINDOW_TYPE_COMBO]         = NET_WM_WINDOW_TYPE_COMBO,
+		[WLR_XWAYLAND_NET_WM_WINDOW_TYPE_DND]           = NET_WM_WINDOW_TYPE_DND,
+		[WLR_XWAYLAND_NET_WM_WINDOW_TYPE_NORMAL]        = NET_WM_WINDOW_TYPE_NORMAL,
+	};
+
+	if (window_type >= 0 && window_type < sizeof(atom_names) / sizeof(atom_names[0])) {
+		return xwm_atoms_contains(xsurface->xwm, xsurface->window_type,
+			xsurface->window_type_len, atom_names[window_type]);
+	}
+
+	return false;
+}
+
+bool wlr_xwayland_surface_override_redirect_wants_focus(
+		const struct wlr_xwayland_surface *xsurface) {
+	static const enum atom_name needles[] = {
+		NET_WM_WINDOW_TYPE_COMBO,
+		NET_WM_WINDOW_TYPE_DND,
+		NET_WM_WINDOW_TYPE_DROPDOWN_MENU,
+		NET_WM_WINDOW_TYPE_MENU,
+		NET_WM_WINDOW_TYPE_NOTIFICATION,
+		NET_WM_WINDOW_TYPE_POPUP_MENU,
+		NET_WM_WINDOW_TYPE_SPLASH,
+		NET_WM_WINDOW_TYPE_DESKTOP,
+		NET_WM_WINDOW_TYPE_TOOLTIP,
+		NET_WM_WINDOW_TYPE_UTILITY,
+	};
+
+	for (size_t i = 0; i < sizeof(needles) / sizeof(needles[0]); ++i) {
+		if (xwm_atoms_contains(xsurface->xwm, xsurface->window_type,
+				xsurface->window_type_len, needles[i])) {
+			return false;
+		}
+	}
+
+	return true;
+}
+
+enum wlr_xwayland_icccm_input_model wlr_xwayland_surface_icccm_input_model(
+		const struct wlr_xwayland_surface *xsurface) {
+	bool take_focus = xwm_atoms_contains(xsurface->xwm,
+		xsurface->protocols, xsurface->protocols_len,
+		WM_TAKE_FOCUS);
+
+	if (!xsurface->hints || xsurface->hints->input) {
+		if (take_focus) {
+			return WLR_ICCCM_INPUT_MODEL_LOCAL;
+		}
+		return WLR_ICCCM_INPUT_MODEL_PASSIVE;
+	} else {
+		if (take_focus) {
+			return WLR_ICCCM_INPUT_MODEL_GLOBAL;
+		}
+	}
+	return WLR_ICCCM_INPUT_MODEL_NONE;
+}
+
+void wlr_xwayland_set_workareas(struct wlr_xwayland *wlr_xwayland,
+		const struct wlr_box *workareas, size_t num_workareas) {
+	uint32_t *data = malloc(4 * sizeof(uint32_t) * num_workareas);
+	if (!data) {
+		return;
+	}
+
+	for (size_t i = 0; i < num_workareas; i++) {
+		data[4 * i] = workareas[i].x;
+		data[4 * i + 1] = workareas[i].y;
+		data[4 * i + 2] = workareas[i].width;
+		data[4 * i + 3] = workareas[i].height;
+	}
+
+	struct wlr_xwm *xwm = wlr_xwayland->xwm;
+	xcb_change_property(xwm->xcb_conn, XCB_PROP_MODE_REPLACE,
+			xwm->screen->root, xwm->atoms[NET_WORKAREA],
+			XCB_ATOM_CARDINAL, 32, 4 * num_workareas, data);
+	free(data);
+}
+
+xcb_connection_t *wlr_xwayland_get_xwm_connection(
+	struct wlr_xwayland *wlr_xwayland) {
+	return wlr_xwayland->xwm ? wlr_xwayland->xwm->xcb_conn : NULL;
+}
+
+void xwm_schedule_flush(struct wlr_xwm *xwm) {
+	struct pollfd pollfd = {
+		.fd = xcb_get_file_descriptor(xwm->xcb_conn),
+		.events = POLLOUT,
+	};
+	if (poll(&pollfd, 1, 0) < 0) {
+		wlr_log(WLR_ERROR, "poll() failed");
+		return;
+	}
+
+	// If we can write immediately, do so
+	if (pollfd.revents & POLLOUT) {
+		xcb_flush(xwm->xcb_conn);
+		return;
+	}
+
+	wl_event_source_fd_update(xwm->event_source, WL_EVENT_READABLE | WL_EVENT_WRITABLE);
+}
+
+
+#endif /* WLR_HAS_XWAYLAND */
+#if WLR_HAS_X11_BACKEND
+/* ===== source: backend/x11/backend.c ===== */
+#include <assert.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <time.h>
+#include <unistd.h>
+#include <xf86drm.h>
+
+
+#include <drm_fourcc.h>
+#include <wayland-server-core.h>
+#include <xcb/xcb.h>
+#include <xcb/dri3.h>
+#include <xcb/present.h>
+#include <xcb/render.h>
+#include <xcb/shm.h>
+#include <xcb/xcb_renderutil.h>
+#include <xcb/xfixes.h>
+#include <xcb/xinput.h>
+
+
+
+// See dri2_format_for_depth in mesa
+const struct wlr_x11_format formats[] = {
+	{ .drm = DRM_FORMAT_XRGB8888, .depth = 24, .bpp = 32 },
+	{ .drm = DRM_FORMAT_ARGB8888, .depth = 32, .bpp = 32 },
+};
+
+static const struct wlr_x11_format *WLR_backend_x11_backend_c_x11_format_from_depth(uint8_t depth) {
+	for (size_t i = 0; i < sizeof(formats) / sizeof(formats[0]); i++) {
+		if (formats[i].depth == depth) {
+			return &formats[i];
+		}
+	}
+	return NULL;
+}
+
+struct wlr_x11_output *get_x11_output_from_window_id(
+		struct wlr_x11_backend *x11, xcb_window_t window) {
+	struct wlr_x11_output *output;
+	wl_list_for_each(output, &x11->outputs, link) {
+		if (output->win == window) {
+			return output;
+		}
+	}
+	return NULL;
+}
+
+static void WLR_backend_x11_backend_c_handle_x11_error(struct wlr_x11_backend *x11, xcb_value_error_t *ev);
+static void WLR_backend_x11_backend_c_handle_x11_unknown_event(struct wlr_x11_backend *x11,
+	xcb_generic_event_t *ev);
+
+static void WLR_backend_x11_backend_c_handle_x11_event(struct wlr_x11_backend *x11,
+		xcb_generic_event_t *event) {
+	switch (event->response_type & XCB_EVENT_RESPONSE_TYPE_MASK) {
+	case XCB_EXPOSE: {
+		xcb_expose_event_t *ev = (xcb_expose_event_t *)event;
+		struct wlr_x11_output *output =
+			get_x11_output_from_window_id(x11, ev->window);
+		if (output != NULL) {
+			pixman_region32_union_rect(
+				&output->exposed, &output->exposed,
+				ev->x, ev->y, ev->width, ev->height);
+			wlr_output_update_needs_frame(&output->wlr_output);
+		}
+		break;
+	}
+	case XCB_CONFIGURE_NOTIFY: {
+		xcb_configure_notify_event_t *ev =
+			(xcb_configure_notify_event_t *)event;
+		struct wlr_x11_output *output =
+			get_x11_output_from_window_id(x11, ev->window);
+		if (output != NULL) {
+			handle_x11_configure_notify(output, ev);
+		}
+		break;
+	}
+	case XCB_CLIENT_MESSAGE: {
+		xcb_client_message_event_t *ev = (xcb_client_message_event_t *)event;
+		if (ev->data.data32[0] == x11->atoms.wm_delete_window) {
+			struct wlr_x11_output *output =
+				get_x11_output_from_window_id(x11, ev->window);
+			if (output != NULL) {
+				wlr_output_destroy(&output->wlr_output);
+			}
+		} else {
+			wlr_log(WLR_DEBUG, "Unhandled client message %"PRIu32,
+				ev->data.data32[0]);
+		}
+		break;
+	}
+	case XCB_GE_GENERIC: {
+		xcb_ge_generic_event_t *ev = (xcb_ge_generic_event_t *)event;
+		if (ev->extension == x11->xinput_opcode) {
+			handle_x11_xinput_event(x11, ev);
+		} else if (ev->extension == x11->present_opcode) {
+			handle_x11_present_event(x11, ev);
+		} else {
+			WLR_backend_x11_backend_c_handle_x11_unknown_event(x11, event);
+		}
+		break;
+	}
+	case 0: {
+		xcb_value_error_t *ev = (xcb_value_error_t *)event;
+		WLR_backend_x11_backend_c_handle_x11_error(x11, ev);
+		break;
+	}
+	case XCB_DESTROY_NOTIFY:
+	case XCB_UNMAP_NOTIFY:
+	case XCB_MAP_NOTIFY:
+		break;
+	default:
+		WLR_backend_x11_backend_c_handle_x11_unknown_event(x11, event);
+		break;
+	}
+}
+
+static int WLR_backend_x11_backend_c_x11_event(int fd, uint32_t mask, void *data) {
+	struct wlr_x11_backend *x11 = data;
+
+	if ((mask & WL_EVENT_HANGUP) || (mask & WL_EVENT_ERROR)) {
+		if (mask & WL_EVENT_ERROR) {
+			wlr_log(WLR_ERROR, "Failed to read from X11 server");
+		}
+		wlr_backend_destroy(&x11->backend);
+		return 0;
+	}
+
+	xcb_generic_event_t *e;
+	while ((e = xcb_poll_for_event(x11->xcb))) {
+		WLR_backend_x11_backend_c_handle_x11_event(x11, e);
+		free(e);
+	}
+
+	int ret = xcb_connection_has_error(x11->xcb);
+	if (ret != 0) {
+		wlr_log(WLR_ERROR, "X11 connection error (%d)", ret);
+		wlr_backend_destroy(&x11->backend);
+	}
+
+	return 0;
+}
+
+struct wlr_x11_backend *get_x11_backend_from_backend(
+		struct wlr_backend *wlr_backend) {
+	assert(wlr_backend_is_x11(wlr_backend));
+	struct wlr_x11_backend *backend = wl_container_of(wlr_backend, backend, backend);
+	return backend;
+}
+
+static bool WLR_backend_x11_backend_c_backend_start(struct wlr_backend *backend) {
+	struct wlr_x11_backend *x11 = get_x11_backend_from_backend(backend);
+	x11->started = true;
+
+	wlr_log(WLR_INFO, "Starting X11 backend");
+
+	wl_signal_emit_mutable(&x11->backend.events.new_input, &x11->keyboard.base);
+
+	for (size_t i = 0; i < x11->requested_outputs; ++i) {
+		wlr_x11_output_create(&x11->backend);
+	}
+
+	return true;
+}
+
+static void WLR_backend_x11_backend_c_backend_destroy(struct wlr_backend *backend) {
+	if (!backend) {
+		return;
+	}
+
+	struct wlr_x11_backend *x11 = get_x11_backend_from_backend(backend);
+
+	struct wlr_x11_output *output, *tmp;
+	wl_list_for_each_safe(output, tmp, &x11->outputs, link) {
+		wlr_output_destroy(&output->wlr_output);
+	}
+
+	wlr_keyboard_finish(&x11->keyboard);
+
+	wlr_backend_finish(backend);
+
+	if (x11->event_source) {
+		wl_event_source_remove(x11->event_source);
+	}
+	wl_list_remove(&x11->event_loop_destroy.link);
+
+	wlr_drm_format_set_finish(&x11->primary_dri3_formats);
+	wlr_drm_format_set_finish(&x11->primary_shm_formats);
+	wlr_drm_format_set_finish(&x11->dri3_formats);
+	wlr_drm_format_set_finish(&x11->shm_formats);
+
+#if HAVE_XCB_ERRORS
+	xcb_errors_context_free(x11->errors_context);
+#endif
+
+	close(x11->drm_fd);
+	xcb_disconnect(x11->xcb);
+	free(x11);
+}
+
+static int WLR_backend_x11_backend_c_backend_get_drm_fd(struct wlr_backend *backend) {
+	struct wlr_x11_backend *x11 = get_x11_backend_from_backend(backend);
+	return x11->drm_fd;
+}
+
+static const struct wlr_backend_impl WLR_backend_x11_backend_c_backend_impl = {
+	.start = WLR_backend_x11_backend_c_backend_start,
+	.destroy = WLR_backend_x11_backend_c_backend_destroy,
+	.get_drm_fd = WLR_backend_x11_backend_c_backend_get_drm_fd,
+};
+
+bool wlr_backend_is_x11(const struct wlr_backend *backend) {
+	return backend->impl == &WLR_backend_x11_backend_c_backend_impl;
+}
+
+static void WLR_backend_x11_backend_c_handle_event_loop_destroy(struct wl_listener *listener, void *data) {
+	struct wlr_x11_backend *x11 = wl_container_of(listener, x11, event_loop_destroy);
+	WLR_backend_x11_backend_c_backend_destroy(&x11->backend);
+}
+
+static xcb_depth_t *WLR_backend_x11_backend_c_get_depth(xcb_screen_t *screen, uint8_t depth) {
+	xcb_depth_iterator_t iter = xcb_screen_allowed_depths_iterator(screen);
+	while (iter.rem > 0) {
+		if (iter.data->depth == depth) {
+			return iter.data;
+		}
+		xcb_depth_next(&iter);
+	}
+	return NULL;
+}
+
+static xcb_visualid_t WLR_backend_x11_backend_c_pick_visualid(xcb_depth_t *depth) {
+	xcb_visualtype_t *visuals = xcb_depth_visuals(depth);
+	for (int i = 0; i < xcb_depth_visuals_length(depth); i++) {
+		if (visuals[i]._class == XCB_VISUAL_CLASS_TRUE_COLOR) {
+			return visuals[i].visual_id;
+		}
+	}
+	return 0;
+}
+
+static int WLR_backend_x11_backend_c_query_dri3_drm_fd(struct wlr_x11_backend *x11) {
+	xcb_dri3_open_cookie_t open_cookie =
+		xcb_dri3_open(x11->xcb, x11->screen->root, 0);
+	xcb_dri3_open_reply_t *open_reply =
+		xcb_dri3_open_reply(x11->xcb, open_cookie, NULL);
+	if (open_reply == NULL) {
+		wlr_log(WLR_ERROR, "Failed to open DRI3");
+		return -1;
+	}
+
+	int *open_fds = xcb_dri3_open_reply_fds(x11->xcb, open_reply);
+	if (open_fds == NULL) {
+		wlr_log(WLR_ERROR, "xcb_dri3_open_reply_fds() failed");
+		free(open_reply);
+		return -1;
+	}
+
+	assert(open_reply->nfd == 1);
+	int drm_fd = open_fds[0];
+
+	free(open_reply);
+
+	int flags = fcntl(drm_fd, F_GETFD);
+	if (flags < 0) {
+		wlr_log_errno(WLR_ERROR, "Failed to get DRM FD flags");
+		close(drm_fd);
+		return -1;
+	}
+	if (fcntl(drm_fd, F_SETFD, flags | FD_CLOEXEC) < 0) {
+		wlr_log_errno(WLR_ERROR, "Failed to set DRM FD flags");
+		close(drm_fd);
+		return -1;
+	}
+
+	if (drmGetNodeTypeFromFd(drm_fd) != DRM_NODE_RENDER) {
+		char *render_name = drmGetRenderDeviceNameFromFd(drm_fd);
+		if (render_name == NULL) {
+			wlr_log(WLR_ERROR, "Failed to get DRM render node name from DRM FD");
+			close(drm_fd);
+			return -1;
+		}
+
+		close(drm_fd);
+		drm_fd = open(render_name, O_RDWR | O_CLOEXEC);
+		if (drm_fd < 0) {
+			wlr_log_errno(WLR_ERROR, "Failed to open DRM render node '%s'", render_name);
+			free(render_name);
+			return -1;
+		}
+
+		free(render_name);
+	}
+
+	return drm_fd;
+}
+
+static bool WLR_backend_x11_backend_c_query_dri3_modifiers(struct wlr_x11_backend *x11,
+		const struct wlr_x11_format *format) {
+	if (x11->dri3_major_version == 1 && x11->dri3_minor_version < 2) {
+		return true; // GetSupportedModifiers requires DRI3 1.2
+	}
+
+	// Query the root window's supported modifiers, because we only care about
+	// screen_modifiers for now
+	xcb_dri3_get_supported_modifiers_cookie_t modifiers_cookie =
+		xcb_dri3_get_supported_modifiers(x11->xcb, x11->screen->root,
+		format->depth, format->bpp);
+	xcb_dri3_get_supported_modifiers_reply_t *modifiers_reply =
+		xcb_dri3_get_supported_modifiers_reply(x11->xcb, modifiers_cookie,
+		NULL);
+	if (!modifiers_reply) {
+		wlr_log(WLR_ERROR, "Failed to get DMA-BUF modifiers supported by "
+			"the X11 server for the format 0x%"PRIX32, format->drm);
+		return false;
+	}
+
+	// If modifiers aren't supported, DRI3 will return an empty list
+	const uint64_t *modifiers =
+		xcb_dri3_get_supported_modifiers_screen_modifiers(modifiers_reply);
+	int modifiers_len =
+		xcb_dri3_get_supported_modifiers_screen_modifiers_length(modifiers_reply);
+	for (int i = 0; i < modifiers_len; i++) {
+		wlr_drm_format_set_add(&x11->dri3_formats, format->drm, modifiers[i]);
+	}
+
+	free(modifiers_reply);
+	return true;
+}
+
+static bool WLR_backend_x11_backend_c_query_formats(struct wlr_x11_backend *x11) {
+	xcb_depth_iterator_t iter = xcb_screen_allowed_depths_iterator(x11->screen);
+	while (iter.rem > 0) {
+		uint8_t depth = iter.data->depth;
+
+		const struct wlr_x11_format *format = WLR_backend_x11_backend_c_x11_format_from_depth(depth);
+		if (format != NULL) {
+			if (x11->have_shm) {
+				wlr_drm_format_set_add(&x11->shm_formats, format->drm,
+					DRM_FORMAT_MOD_INVALID);
+			}
+
+			if (x11->have_dri3) {
+				// X11 always supports implicit modifiers
+				wlr_drm_format_set_add(&x11->dri3_formats, format->drm,
+					DRM_FORMAT_MOD_INVALID);
+				if (!WLR_backend_x11_backend_c_query_dri3_modifiers(x11, format)) {
+					return false;
+				}
+			}
+		}
+
+		xcb_depth_next(&iter);
+	}
+
+	return true;
+}
+
+static void WLR_backend_x11_backend_c_x11_get_argb32(struct wlr_x11_backend *x11) {
+	xcb_render_query_pict_formats_cookie_t cookie =
+		xcb_render_query_pict_formats(x11->xcb);
+	xcb_render_query_pict_formats_reply_t *reply =
+		xcb_render_query_pict_formats_reply(x11->xcb, cookie, NULL);
+	if (!reply) {
+		wlr_log(WLR_ERROR, "Did not get any reply from xcb_render_query_pict_formats");
+		return;
+	}
+
+	xcb_render_pictforminfo_t *format =
+		xcb_render_util_find_standard_format(reply, XCB_PICT_STANDARD_ARGB_32);
+
+	if (format == NULL) {
+		wlr_log(WLR_DEBUG, "No ARGB_32 render format");
+		free(reply);
+		return;
+	}
+
+	x11->argb32 = format->id;
+	free(reply);
+}
+
+struct wlr_backend *wlr_x11_backend_create(struct wl_event_loop *loop,
+		const char *x11_display) {
+	wlr_log(WLR_INFO, "Creating X11 backend");
+
+	struct wlr_x11_backend *x11 = calloc(1, sizeof(*x11));
+	if (!x11) {
+		return NULL;
+	}
+
+	wlr_backend_init(&x11->backend, &WLR_backend_x11_backend_c_backend_impl);
+	x11->event_loop = loop;
+	wl_list_init(&x11->outputs);
+
+	x11->xcb = xcb_connect(x11_display, NULL);
+	if (xcb_connection_has_error(x11->xcb)) {
+		wlr_log(WLR_ERROR, "Failed to open xcb connection");
+		goto error_x11;
+	}
+
+	struct {
+		const char *name;
+		xcb_intern_atom_cookie_t cookie;
+		xcb_atom_t *atom;
+	} atom[] = {
+		{ .name = "WM_PROTOCOLS", .atom = &x11->atoms.wm_protocols },
+		{ .name = "WM_DELETE_WINDOW", .atom = &x11->atoms.wm_delete_window },
+		{ .name = "_NET_WM_NAME", .atom = &x11->atoms.net_wm_name },
+		{ .name = "UTF8_STRING", .atom = &x11->atoms.utf8_string },
+		{ .name = "_VARIABLE_REFRESH", .atom = &x11->atoms.variable_refresh },
+	};
+
+	for (size_t i = 0; i < sizeof(atom) / sizeof(atom[0]); ++i) {
+		atom[i].cookie = xcb_intern_atom(x11->xcb,
+			true, strlen(atom[i].name), atom[i].name);
+	}
+
+	for (size_t i = 0; i < sizeof(atom) / sizeof(atom[0]); ++i) {
+		xcb_intern_atom_reply_t *reply = xcb_intern_atom_reply(
+			x11->xcb, atom[i].cookie, NULL);
+
+		if (reply) {
+			*atom[i].atom = reply->atom;
+			free(reply);
+		} else {
+			*atom[i].atom = XCB_ATOM_NONE;
+		}
+	}
+
+	const xcb_query_extension_reply_t *ext;
+
+	// DRI3 extension
+
+	ext = xcb_get_extension_data(x11->xcb, &xcb_dri3_id);
+	if (ext && ext->present) {
+		xcb_dri3_query_version_cookie_t dri3_cookie =
+			xcb_dri3_query_version(x11->xcb, 1, 2);
+		xcb_dri3_query_version_reply_t *dri3_reply =
+			xcb_dri3_query_version_reply(x11->xcb, dri3_cookie, NULL);
+		if (dri3_reply) {
+			if (dri3_reply->major_version >= 1) {
+				x11->have_dri3 = true;
+				x11->dri3_major_version = dri3_reply->major_version;
+				x11->dri3_minor_version = dri3_reply->minor_version;
+			} else {
+				wlr_log(WLR_INFO, "X11 does not support required DRI3 version "
+					"(has %"PRIu32".%"PRIu32", want 1.0)",
+					dri3_reply->major_version, dri3_reply->minor_version);
+			}
+			free(dri3_reply);
+		} else {
+			wlr_log(WLR_INFO, "X11 does not support required DRi3 version");
+		}
+	} else {
+		wlr_log(WLR_INFO, "X11 does not support DRI3 extension");
+	}
+
+	// SHM extension
+
+	ext = xcb_get_extension_data(x11->xcb, &xcb_shm_id);
+	if (ext && ext->present) {
+		xcb_shm_query_version_cookie_t shm_cookie =
+			xcb_shm_query_version(x11->xcb);
+		xcb_shm_query_version_reply_t *shm_reply =
+			xcb_shm_query_version_reply(x11->xcb, shm_cookie, NULL);
+		if (shm_reply) {
+			if (shm_reply->major_version >= 1 || shm_reply->minor_version >= 2) {
+				if (shm_reply->shared_pixmaps) {
+					x11->have_shm = true;
+				} else {
+					wlr_log(WLR_INFO, "X11 does not support shared pixmaps");
+				}
+			} else {
+				wlr_log(WLR_INFO, "X11 does not support required SHM version "
+					"(has %"PRIu32".%"PRIu32", want 1.2)",
+					shm_reply->major_version, shm_reply->minor_version);
+			}
+		} else {
+			wlr_log(WLR_INFO, "X11 does not support required SHM version");
+		}
+		free(shm_reply);
+	} else {
+		wlr_log(WLR_INFO, "X11 does not support SHM extension");
+	}
+
+	// Present extension
+
+	ext = xcb_get_extension_data(x11->xcb, &xcb_present_id);
+	if (!ext || !ext->present) {
+		wlr_log(WLR_ERROR, "X11 does not support Present extension");
+		goto error_display;
+	}
+	x11->present_opcode = ext->major_opcode;
+
+	xcb_present_query_version_cookie_t present_cookie =
+		xcb_present_query_version(x11->xcb, 1, 2);
+	xcb_present_query_version_reply_t *present_reply =
+		xcb_present_query_version_reply(x11->xcb, present_cookie, NULL);
+	if (!present_reply) {
+		wlr_log(WLR_ERROR, "Failed to query Present version");
+		goto error_display;
+	} else if (present_reply->major_version < 1) {
+		wlr_log(WLR_ERROR, "X11 does not support required Present version "
+			"(has %"PRIu32".%"PRIu32", want 1.0)",
+			present_reply->major_version, present_reply->minor_version);
+		free(present_reply);
+		goto error_display;
+	}
+	free(present_reply);
+
+	// Xfixes extension
+
+	ext = xcb_get_extension_data(x11->xcb, &xcb_xfixes_id);
+	if (!ext || !ext->present) {
+		wlr_log(WLR_ERROR, "X11 does not support Xfixes extension");
+		goto error_display;
+	}
+
+	xcb_xfixes_query_version_cookie_t fixes_cookie =
+		xcb_xfixes_query_version(x11->xcb, 4, 0);
+	xcb_xfixes_query_version_reply_t *fixes_reply =
+		xcb_xfixes_query_version_reply(x11->xcb, fixes_cookie, NULL);
+	if (!fixes_reply) {
+		wlr_log(WLR_ERROR, "Failed to query Xfixes version");
+		goto error_display;
+	} else if (fixes_reply->major_version < 4) {
+		wlr_log(WLR_ERROR, "X11 does not support required Xfixes version "
+			"(has %"PRIu32".%"PRIu32", want 4.0)",
+			fixes_reply->major_version, fixes_reply->minor_version);
+		free(fixes_reply);
+		goto error_display;
+	}
+	free(fixes_reply);
+
+	// Xinput extension
+
+	ext = xcb_get_extension_data(x11->xcb, &xcb_input_id);
+	if (!ext || !ext->present) {
+		wlr_log(WLR_ERROR, "X11 does not support Xinput extension");
+		goto error_display;
+	}
+	x11->xinput_opcode = ext->major_opcode;
+
+	xcb_input_xi_query_version_cookie_t xi_cookie =
+		xcb_input_xi_query_version(x11->xcb, 2, 0);
+	xcb_input_xi_query_version_reply_t *xi_reply =
+		xcb_input_xi_query_version_reply(x11->xcb, xi_cookie, NULL);
+	if (!xi_reply) {
+		wlr_log(WLR_ERROR, "Failed to query Xinput version");
+		goto error_display;
+	} else if (xi_reply->major_version < 2) {
+		wlr_log(WLR_ERROR, "X11 does not support required Xinput version "
+			"(has %"PRIu32".%"PRIu32", want 2.0)",
+			xi_reply->major_version, xi_reply->minor_version);
+		free(xi_reply);
+		goto error_display;
+	}
+	free(xi_reply);
+
+	if (x11->have_dri3) {
+		x11->backend.buffer_caps |= WLR_BUFFER_CAP_DMABUF;
+	}
+	if (x11->have_shm) {
+		x11->backend.buffer_caps |= WLR_BUFFER_CAP_SHM;
+	}
+
+	int fd = xcb_get_file_descriptor(x11->xcb);
+	x11->event_source = wl_event_loop_add_fd(loop, fd, WL_EVENT_READABLE, WLR_backend_x11_backend_c_x11_event, x11);
+	if (!x11->event_source) {
+		wlr_log(WLR_ERROR, "Could not create event source");
+		goto error_display;
+	}
+	wl_event_source_check(x11->event_source);
+
+	x11->screen = xcb_setup_roots_iterator(xcb_get_setup(x11->xcb)).data;
+	if (!x11->screen) {
+		wlr_log(WLR_ERROR, "Failed to get X11 screen");
+		goto error_event;
+	}
+
+	x11->depth = WLR_backend_x11_backend_c_get_depth(x11->screen, 24);
+	if (!x11->depth) {
+		wlr_log(WLR_ERROR, "Failed to get 24-bit depth for X11 screen");
+		goto error_event;
+	}
+
+	x11->visualid = WLR_backend_x11_backend_c_pick_visualid(x11->depth);
+	if (!x11->visualid) {
+		wlr_log(WLR_ERROR, "Failed to pick X11 visual");
+		goto error_event;
+	}
+
+	x11->x11_format = WLR_backend_x11_backend_c_x11_format_from_depth(x11->depth->depth);
+	if (!x11->x11_format) {
+		wlr_log(WLR_ERROR, "Unsupported depth %"PRIu8, x11->depth->depth);
+		goto error_event;
+	}
+
+	x11->colormap = xcb_generate_id(x11->xcb);
+	xcb_create_colormap(x11->xcb, XCB_COLORMAP_ALLOC_NONE, x11->colormap,
+		x11->screen->root, x11->visualid);
+
+	if (!WLR_backend_x11_backend_c_query_formats(x11)) {
+		wlr_log(WLR_ERROR, "Failed to query supported DRM formats");
+		goto error_event;
+	}
+
+	x11->drm_fd = -1;
+	if (x11->have_dri3) {
+		// DRI3 may return a render node (Xwayland) or an authenticated primary
+		// node (plain Glamor).
+		x11->drm_fd = WLR_backend_x11_backend_c_query_dri3_drm_fd(x11);
+		if (x11->drm_fd < 0) {
+			wlr_log(WLR_ERROR, "Failed to query DRI3 DRM FD");
+			wlr_log(WLR_INFO, "Disabling DMA-BUF support");
+			x11->have_dri3 = false;
+		}
+	}
+
+	// Windows can only display buffers with the depth they were created with
+	// TODO: look into changing the window's depth at runtime
+	const struct wlr_drm_format *dri3_format =
+		wlr_drm_format_set_get(&x11->dri3_formats, x11->x11_format->drm);
+	if (x11->have_dri3 && dri3_format != NULL) {
+		wlr_drm_format_set_add(&x11->primary_dri3_formats,
+			dri3_format->format, DRM_FORMAT_MOD_INVALID);
+		for (size_t i = 0; i < dri3_format->len; i++) {
+			wlr_drm_format_set_add(&x11->primary_dri3_formats,
+				dri3_format->format, dri3_format->modifiers[i]);
+		}
+	}
+
+	const struct wlr_drm_format *shm_format =
+		wlr_drm_format_set_get(&x11->shm_formats, x11->x11_format->drm);
+	if (x11->have_shm && shm_format != NULL) {
+		wlr_drm_format_set_add(&x11->primary_shm_formats,
+			shm_format->format, DRM_FORMAT_MOD_INVALID);
+	}
+
+#if HAVE_XCB_ERRORS
+	if (xcb_errors_context_new(x11->xcb, &x11->errors_context) != 0) {
+		wlr_log(WLR_ERROR, "Failed to create error context");
+		goto error_event;
+	}
+#endif
+
+	wlr_keyboard_init(&x11->keyboard, &x11_keyboard_impl,
+		x11_keyboard_impl.name);
+
+	x11->event_loop_destroy.notify = WLR_backend_x11_backend_c_handle_event_loop_destroy;
+	wl_event_loop_add_destroy_listener(loop, &x11->event_loop_destroy);
+
+	// Create an empty pixmap to be used as the cursor. The
+	// default GC foreground is 0, and that is what it will be
+	// filled with.
+	xcb_pixmap_t blank = xcb_generate_id(x11->xcb);
+	xcb_create_pixmap(x11->xcb, 1, blank, x11->screen->root, 1, 1);
+	xcb_gcontext_t gc = xcb_generate_id(x11->xcb);
+	xcb_create_gc(x11->xcb, gc, blank, 0, NULL);
+	xcb_rectangle_t rect = { .x = 0, .y = 0, .width = 1, .height = 1 };
+	xcb_poly_fill_rectangle(x11->xcb, blank, gc, 1, &rect);
+
+	x11->transparent_cursor = xcb_generate_id(x11->xcb);
+	xcb_create_cursor(x11->xcb, x11->transparent_cursor, blank, blank,
+		0, 0, 0, 0, 0, 0, 0, 0);
+
+	xcb_free_gc(x11->xcb, gc);
+	xcb_free_pixmap(x11->xcb, blank);
+
+	WLR_backend_x11_backend_c_x11_get_argb32(x11);
+
+	return &x11->backend;
+
+error_event:
+	wl_event_source_remove(x11->event_source);
+error_display:
+	xcb_disconnect(x11->xcb);
+error_x11:
+	free(x11);
+	return NULL;
+}
+
+static void WLR_backend_x11_backend_c_handle_x11_error(struct wlr_x11_backend *x11, xcb_value_error_t *ev) {
+#if HAVE_XCB_ERRORS
+	const char *major_name = xcb_errors_get_name_for_major_code(
+		x11->errors_context, ev->major_opcode);
+	if (!major_name) {
+		wlr_log(WLR_DEBUG, "X11 error happened, but could not get major name");
+		goto log_raw;
+	}
+
+	const char *minor_name = xcb_errors_get_name_for_minor_code(
+		x11->errors_context, ev->major_opcode, ev->minor_opcode);
+
+	const char *extension;
+	const char *error_name = xcb_errors_get_name_for_error(x11->errors_context,
+		ev->error_code, &extension);
+	if (!error_name) {
+		wlr_log(WLR_DEBUG, "X11 error happened, but could not get error name");
+		goto log_raw;
+	}
+
+	wlr_log(WLR_ERROR, "X11 error: op %s (%s), code %s (%s), "
+		"sequence %"PRIu16", value %"PRIu32,
+		major_name, minor_name ? minor_name : "no minor",
+		error_name, extension ? extension : "no extension",
+		ev->sequence, ev->bad_value);
+
+	return;
+
+log_raw:
+#endif
+
+	wlr_log(WLR_ERROR, "X11 error: op %"PRIu8":%"PRIu16", code %"PRIu8", "
+		"sequence %"PRIu16", value %"PRIu32,
+		ev->major_opcode, ev->minor_opcode, ev->error_code,
+		ev->sequence, ev->bad_value);
+}
+
+static void WLR_backend_x11_backend_c_handle_x11_unknown_event(struct wlr_x11_backend *x11,
+		xcb_generic_event_t *ev) {
+#if HAVE_XCB_ERRORS
+	const char *extension;
+	const char *event_name = xcb_errors_get_name_for_xcb_event(
+		x11->errors_context, ev, &extension);
+	if (!event_name) {
+		wlr_log(WLR_DEBUG, "No name for unhandled event: %u",
+			ev->response_type);
+		return;
+	}
+
+	wlr_log(WLR_DEBUG, "Unhandled X11 event: %s (%u)", event_name, ev->response_type);
+#else
+	wlr_log(WLR_DEBUG, "Unhandled X11 event: %u", ev->response_type);
+#endif
+}
+
+
+#endif /* WLR_HAS_X11_BACKEND */
+#if WLR_HAS_X11_BACKEND
+/* ===== source: backend/x11/input_device.c ===== */
+#include <stdlib.h>
+
+
+#include <linux/input-event-codes.h>
+
+#include <wayland-server-protocol.h>
+
+#include <xcb/xcb.h>
+#include <xcb/xfixes.h>
+#include <xcb/xinput.h>
+
+
+
+static void WLR_backend_x11_input_device_c_send_key_event(struct wlr_x11_backend *x11, uint32_t key,
+		enum wl_keyboard_key_state st, xcb_timestamp_t time) {
+	struct wlr_keyboard_key_event ev = {
+		.time_msec = time,
+		.keycode = key,
+		.state = st,
+		.update_state = true,
+	};
+	wlr_keyboard_notify_key(&x11->keyboard, &ev);
+}
+
+static void WLR_backend_x11_input_device_c_send_button_event(struct wlr_x11_output *output, uint32_t key,
+		enum wl_pointer_button_state st, xcb_timestamp_t time) {
+	struct wlr_pointer_button_event ev = {
+		.pointer = &output->pointer,
+		.time_msec = time,
+		.button = key,
+		.state = st,
+	};
+	wlr_pointer_notify_button(&output->pointer, &ev);
+	wl_signal_emit_mutable(&output->pointer.events.frame, NULL);
+}
+
+static void WLR_backend_x11_input_device_c_send_axis_event(struct wlr_x11_output *output, int32_t delta,
+		xcb_timestamp_t time) {
+	struct wlr_pointer_axis_event ev = {
+		.pointer = &output->pointer,
+		.time_msec = time,
+		.source = WL_POINTER_AXIS_SOURCE_WHEEL,
+		.orientation = WL_POINTER_AXIS_VERTICAL_SCROLL,
+		// Most mice use a 15 degree angle per scroll click
+		.delta = delta * 15,
+		.delta_discrete = delta * WLR_POINTER_AXIS_DISCRETE_STEP,
+	};
+	wl_signal_emit_mutable(&output->pointer.events.axis, &ev);
+	wl_signal_emit_mutable(&output->pointer.events.frame, NULL);
+}
+
+static void WLR_backend_x11_input_device_c_send_pointer_position_event(struct wlr_x11_output *output,
+		int16_t x, int16_t y, xcb_timestamp_t time) {
+	struct wlr_pointer_motion_absolute_event ev = {
+		.pointer = &output->pointer,
+		.time_msec = time,
+		.x = (double)x / output->wlr_output.width,
+		.y = (double)y / output->wlr_output.height,
+	};
+	wl_signal_emit_mutable(&output->pointer.events.motion_absolute, &ev);
+	wl_signal_emit_mutable(&output->pointer.events.frame, NULL);
+}
+
+static void WLR_backend_x11_input_device_c_send_touch_down_event(struct wlr_x11_output *output,
+		int16_t x, int16_t y, int32_t touch_id, xcb_timestamp_t time) {
+	struct wlr_touch_down_event ev = {
+		.touch = &output->touch,
+		.time_msec = time,
+		.x = (double)x / output->wlr_output.width,
+		.y = (double)y / output->wlr_output.height,
+		.touch_id = touch_id,
+	};
+	wl_signal_emit_mutable(&output->touch.events.down, &ev);
+	wl_signal_emit_mutable(&output->touch.events.frame, NULL);
+}
+
+static void WLR_backend_x11_input_device_c_send_touch_motion_event(struct wlr_x11_output *output,
+		int16_t x, int16_t y, int32_t touch_id, xcb_timestamp_t time) {
+	struct wlr_touch_motion_event ev = {
+		.touch = &output->touch,
+		.time_msec = time,
+		.x = (double)x / output->wlr_output.width,
+		.y = (double)y / output->wlr_output.height,
+		.touch_id = touch_id,
+	};
+	wl_signal_emit_mutable(&output->touch.events.motion, &ev);
+	wl_signal_emit_mutable(&output->touch.events.frame, NULL);
+}
+
+static void WLR_backend_x11_input_device_c_send_touch_up_event(struct wlr_x11_output *output,
+		int32_t touch_id, xcb_timestamp_t time) {
+	struct wlr_touch_up_event ev = {
+		.touch = &output->touch,
+		.time_msec = time,
+		.touch_id = touch_id,
+	};
+	wl_signal_emit_mutable(&output->touch.events.up, &ev);
+	wl_signal_emit_mutable(&output->touch.events.frame, NULL);
+}
+
+static struct wlr_x11_touchpoint *WLR_backend_x11_input_device_c_get_touchpoint_from_x11_touch_id(
+		struct wlr_x11_output *output, uint32_t id) {
+	struct wlr_x11_touchpoint *touchpoint;
+	wl_list_for_each(touchpoint, &output->touchpoints, link) {
+		if (touchpoint->x11_id == id) {
+			return touchpoint;
+		}
+	}
+	return NULL;
+}
+
+void handle_x11_xinput_event(struct wlr_x11_backend *x11,
+		xcb_ge_generic_event_t *event) {
+	struct wlr_x11_output *output;
+
+	switch (event->event_type) {
+	case XCB_INPUT_KEY_PRESS: {
+		xcb_input_key_press_event_t *ev =
+			(xcb_input_key_press_event_t *)event;
+
+		if (ev->flags & XCB_INPUT_KEY_EVENT_FLAGS_KEY_REPEAT) {
+			return;
+		}
+
+		wlr_keyboard_notify_modifiers(&x11->keyboard, ev->mods.base,
+			ev->mods.latched, ev->mods.locked, ev->group.effective);
+		WLR_backend_x11_input_device_c_send_key_event(x11, ev->detail - 8, WL_KEYBOARD_KEY_STATE_PRESSED, ev->time);
+		x11->time = ev->time;
+		break;
+	}
+	case XCB_INPUT_KEY_RELEASE: {
+		xcb_input_key_release_event_t *ev =
+			(xcb_input_key_release_event_t *)event;
+
+		wlr_keyboard_notify_modifiers(&x11->keyboard, ev->mods.base,
+			ev->mods.latched, ev->mods.locked, ev->group.effective);
+		WLR_backend_x11_input_device_c_send_key_event(x11, ev->detail - 8, WL_KEYBOARD_KEY_STATE_RELEASED, ev->time);
+		x11->time = ev->time;
+		break;
+	}
+	case XCB_INPUT_BUTTON_PRESS: {
+		xcb_input_button_press_event_t *ev =
+			(xcb_input_button_press_event_t *)event;
+
+		output = get_x11_output_from_window_id(x11, ev->event);
+		if (!output) {
+			return;
+		}
+
+		switch (ev->detail) {
+		case XCB_BUTTON_INDEX_1:
+			WLR_backend_x11_input_device_c_send_button_event(output, BTN_LEFT, WL_POINTER_BUTTON_STATE_PRESSED,
+				ev->time);
+			break;
+		case XCB_BUTTON_INDEX_2:
+			WLR_backend_x11_input_device_c_send_button_event(output, BTN_MIDDLE, WL_POINTER_BUTTON_STATE_PRESSED,
+				ev->time);
+			break;
+		case XCB_BUTTON_INDEX_3:
+			WLR_backend_x11_input_device_c_send_button_event(output, BTN_RIGHT, WL_POINTER_BUTTON_STATE_PRESSED,
+				ev->time);
+			break;
+		case XCB_BUTTON_INDEX_4:
+			WLR_backend_x11_input_device_c_send_axis_event(output, -1, ev->time);
+			break;
+		case XCB_BUTTON_INDEX_5:
+			WLR_backend_x11_input_device_c_send_axis_event(output, 1, ev->time);
+			break;
+		}
+
+		x11->time = ev->time;
+		break;
+	}
+	case XCB_INPUT_BUTTON_RELEASE: {
+		xcb_input_button_release_event_t *ev =
+			(xcb_input_button_release_event_t *)event;
+
+		output = get_x11_output_from_window_id(x11, ev->event);
+		if (!output) {
+			return;
+		}
+
+		switch (ev->detail) {
+		case XCB_BUTTON_INDEX_1:
+			WLR_backend_x11_input_device_c_send_button_event(output, BTN_LEFT, WL_POINTER_BUTTON_STATE_RELEASED,
+				ev->time);
+			break;
+		case XCB_BUTTON_INDEX_2:
+			WLR_backend_x11_input_device_c_send_button_event(output, BTN_MIDDLE, WL_POINTER_BUTTON_STATE_RELEASED,
+				ev->time);
+			break;
+		case XCB_BUTTON_INDEX_3:
+			WLR_backend_x11_input_device_c_send_button_event(output, BTN_RIGHT, WL_POINTER_BUTTON_STATE_RELEASED,
+				ev->time);
+			break;
+		}
+
+		x11->time = ev->time;
+		break;
+	}
+	case XCB_INPUT_MOTION: {
+		xcb_input_motion_event_t *ev = (xcb_input_motion_event_t *)event;
+
+		output = get_x11_output_from_window_id(x11, ev->event);
+		if (!output) {
+			return;
+		}
+
+		WLR_backend_x11_input_device_c_send_pointer_position_event(output, ev->event_x >> 16,
+			ev->event_y >> 16, ev->time);
+		x11->time = ev->time;
+		break;
+	}
+	case XCB_INPUT_TOUCH_BEGIN: {
+		xcb_input_touch_begin_event_t *ev = (xcb_input_touch_begin_event_t *)event;
+
+		output = get_x11_output_from_window_id(x11, ev->event);
+		if (!output) {
+			return;
+		}
+
+		int32_t id = 0;
+		if (!wl_list_empty(&output->touchpoints)) {
+			struct wlr_x11_touchpoint *last_touchpoint = wl_container_of(
+				output->touchpoints.next, last_touchpoint, link);
+			id = last_touchpoint->wayland_id + 1;
+		}
+
+		struct wlr_x11_touchpoint *touchpoint = calloc(1, sizeof(*touchpoint));
+		if (!touchpoint) {
+			return;
+		}
+
+		touchpoint->x11_id = ev->detail;
+		touchpoint->wayland_id = id;
+		wl_list_init(&touchpoint->link);
+		wl_list_insert(&output->touchpoints, &touchpoint->link);
+
+		WLR_backend_x11_input_device_c_send_touch_down_event(output, ev->event_x >> 16,
+			ev->event_y >> 16, touchpoint->wayland_id, ev->time);
+		x11->time = ev->time;
+		break;
+	}
+	case XCB_INPUT_TOUCH_END: {
+		xcb_input_touch_end_event_t *ev = (xcb_input_touch_end_event_t *)event;
+
+		output = get_x11_output_from_window_id(x11, ev->event);
+		if (!output) {
+			return;
+		}
+
+		struct wlr_x11_touchpoint *touchpoint = WLR_backend_x11_input_device_c_get_touchpoint_from_x11_touch_id(output, ev->detail);
+		if (!touchpoint) {
+			return;
+		}
+
+		WLR_backend_x11_input_device_c_send_touch_up_event(output, touchpoint->wayland_id, ev->time);
+		x11->time = ev->time;
+
+		wl_list_remove(&touchpoint->link);
+		free(touchpoint);
+		break;
+	}
+	case XCB_INPUT_TOUCH_UPDATE: {
+		xcb_input_touch_update_event_t *ev = (xcb_input_touch_update_event_t *)event;
+
+		output = get_x11_output_from_window_id(x11, ev->event);
+		if (!output) {
+			return;
+		}
+
+		struct wlr_x11_touchpoint *touchpoint = WLR_backend_x11_input_device_c_get_touchpoint_from_x11_touch_id(output, ev->detail);
+		if (!touchpoint) {
+			return;
+		}
+
+		WLR_backend_x11_input_device_c_send_touch_motion_event(output, ev->event_x >> 16,
+			ev->event_y >> 16, touchpoint->wayland_id, ev->time);
+		x11->time = ev->time;
+		break;
+	}
+	}
+}
+
+const struct wlr_keyboard_impl x11_keyboard_impl = {
+	.name = "x11-keyboard",
+};
+
+const struct wlr_pointer_impl x11_pointer_impl = {
+	.name = "x11-pointer",
+};
+
+const struct wlr_touch_impl x11_touch_impl = {
+	.name = "x11-touch",
+};
+
+void update_x11_pointer_position(struct wlr_x11_output *output,
+		xcb_timestamp_t time) {
+	struct wlr_x11_backend *x11 = output->x11;
+
+	xcb_query_pointer_cookie_t cookie =
+		xcb_query_pointer(x11->xcb, output->win);
+	xcb_query_pointer_reply_t *reply =
+		xcb_query_pointer_reply(x11->xcb, cookie, NULL);
+	if (!reply) {
+		return;
+	}
+
+	WLR_backend_x11_input_device_c_send_pointer_position_event(output, reply->win_x, reply->win_y, time);
+
+	free(reply);
+}
+
+bool wlr_input_device_is_x11(struct wlr_input_device *wlr_dev) {
+	switch (wlr_dev->type) {
+	case WLR_INPUT_DEVICE_KEYBOARD:
+		return wlr_keyboard_from_input_device(wlr_dev)->impl == &x11_keyboard_impl;
+	case WLR_INPUT_DEVICE_POINTER:
+		return wlr_pointer_from_input_device(wlr_dev)->impl == &x11_pointer_impl;
+	case WLR_INPUT_DEVICE_TOUCH:
+		return wlr_touch_from_input_device(wlr_dev)->impl == &x11_touch_impl;
+	default:
+		return false;
+	}
+}
+
+
+#endif /* WLR_HAS_X11_BACKEND */
+#if WLR_HAS_X11_BACKEND
+/* ===== source: backend/x11/output.c ===== */
+
+#include <assert.h>
+#include <stdlib.h>
+#include <string.h>
+#include <fcntl.h>
+
+#include <drm_fourcc.h>
+#include <xcb/dri3.h>
+#include <xcb/present.h>
+#include <xcb/render.h>
+#include <xcb/shm.h>
+#include <xcb/xcb.h>
+#include <xcb/xinput.h>
+
+
+
+static const uint32_t WLR_backend_x11_output_c_SUPPORTED_OUTPUT_STATE =
+	WLR_OUTPUT_STATE_BACKEND_OPTIONAL |
+	WLR_OUTPUT_STATE_BUFFER |
+	WLR_OUTPUT_STATE_ENABLED |
+	WLR_OUTPUT_STATE_MODE |
+	WLR_OUTPUT_STATE_ADAPTIVE_SYNC_ENABLED;
+
+static size_t WLR_backend_x11_output_c_last_output_num = 0;
+
+static void WLR_backend_x11_output_c_parse_xcb_setup(struct wlr_output *output,
+		xcb_connection_t *xcb) {
+	const xcb_setup_t *xcb_setup = xcb_get_setup(xcb);
+
+	output->make = calloc(1, xcb_setup_vendor_length(xcb_setup) + 1);
+	if (output->make == NULL) {
+		wlr_log_errno(WLR_ERROR, "Allocation failed");
+		return;
+	}
+	memcpy(output->make, xcb_setup_vendor(xcb_setup),
+		xcb_setup_vendor_length(xcb_setup));
+
+	char model[64];
+	snprintf(model, sizeof(model), "%"PRIu16".%"PRIu16,
+		xcb_setup->protocol_major_version,
+		xcb_setup->protocol_minor_version);
+	output->model = strdup(model);
+}
+
+static struct wlr_x11_output *WLR_backend_x11_output_c_get_x11_output_from_output(
+		struct wlr_output *wlr_output) {
+	assert(wlr_output_is_x11(wlr_output));
+	struct wlr_x11_output *output = wl_container_of(wlr_output, output, wlr_output);
+	return output;
+}
+
+static bool WLR_backend_x11_output_c_output_set_custom_mode(struct wlr_output *wlr_output,
+		int32_t width, int32_t height, int32_t refresh) {
+	struct wlr_x11_output *output = WLR_backend_x11_output_c_get_x11_output_from_output(wlr_output);
+	struct wlr_x11_backend *x11 = output->x11;
+
+	if (width == output->win_width && height == output->win_height) {
+		return true;
+	}
+
+	const uint32_t values[] = { width, height };
+	xcb_void_cookie_t cookie = xcb_configure_window_checked(
+		x11->xcb, output->win,
+		XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT, values);
+
+	xcb_generic_error_t *error;
+	if ((error = xcb_request_check(x11->xcb, cookie))) {
+		wlr_log(WLR_ERROR, "Could not set window size to %dx%d\n",
+			width, height);
+		free(error);
+		return false;
+	}
+
+	output->win_width = width;
+	output->win_height = height;
+
+	// Move the pointer to its new location
+	update_x11_pointer_position(output, output->x11->time);
+
+	return true;
+}
+
+static void WLR_backend_x11_output_c_destroy_x11_buffer(struct wlr_x11_buffer *buffer);
+
+static void WLR_backend_x11_output_c_output_destroy(struct wlr_output *wlr_output) {
+	struct wlr_x11_output *output = WLR_backend_x11_output_c_get_x11_output_from_output(wlr_output);
+	struct wlr_x11_backend *x11 = output->x11;
+
+	wlr_output_finish(wlr_output);
+
+	pixman_region32_fini(&output->exposed);
+
+	wlr_pointer_finish(&output->pointer);
+	wlr_touch_finish(&output->touch);
+
+	struct wlr_x11_buffer *buffer, *buffer_tmp;
+	wl_list_for_each_safe(buffer, buffer_tmp, &output->buffers, link) {
+		WLR_backend_x11_output_c_destroy_x11_buffer(buffer);
+	}
+
+	wl_list_remove(&output->link);
+
+	if (output->cursor.pic != XCB_NONE) {
+		xcb_render_free_picture(x11->xcb, output->cursor.pic);
+	}
+
+	// A zero event mask deletes the event context
+	xcb_present_select_input(x11->xcb, output->present_event_id, output->win, 0);
+	xcb_destroy_window(x11->xcb, output->win);
+	xcb_flush(x11->xcb);
+	free(output);
+}
+
+static bool WLR_backend_x11_output_c_output_test(struct wlr_output *wlr_output,
+		const struct wlr_output_state *state) {
+	struct wlr_x11_output *output = WLR_backend_x11_output_c_get_x11_output_from_output(wlr_output);
+	struct wlr_x11_backend *x11 = output->x11;
+
+	uint32_t unsupported = state->committed & ~WLR_backend_x11_output_c_SUPPORTED_OUTPUT_STATE;
+	if (unsupported != 0) {
+		wlr_log(WLR_DEBUG, "Unsupported output state fields: 0x%"PRIx32,
+			unsupported);
+		return false;
+	}
+
+	if (state->committed & WLR_OUTPUT_STATE_BUFFER) {
+		// If the size doesn't match, reject buffer (scaling is not supported)
+		int pending_width, pending_height;
+		output_pending_resolution(wlr_output, state,
+			&pending_width, &pending_height);
+		if (state->buffer->width != pending_width ||
+				state->buffer->height != pending_height) {
+			wlr_log(WLR_DEBUG, "Primary buffer size mismatch");
+			return false;
+		}
+		// Source crop is not supported
+		struct wlr_fbox src_box;
+		output_state_get_buffer_src_box(state, &src_box);
+		if (src_box.x != 0.0 || src_box.y != 0.0 ||
+				src_box.width != (double)state->buffer->width ||
+				src_box.height != (double)state->buffer->height) {
+			wlr_log(WLR_DEBUG, "Source crop not supported in X11 output");
+			return false;
+		}
+	}
+
+	// All we can do to influence adaptive sync on the X11 backend is set the
+	// _VARIABLE_REFRESH window property like mesa automatically does. We don't
+	// have any control beyond that, so we set the state to enabled on creating
+	// the output and never allow changing it (just like the Wayland backend).
+	assert(wlr_output->adaptive_sync_status == WLR_OUTPUT_ADAPTIVE_SYNC_ENABLED);
+	if (state->committed & WLR_OUTPUT_STATE_ADAPTIVE_SYNC_ENABLED) {
+		if (!state->adaptive_sync_enabled) {
+			wlr_log(WLR_DEBUG, "Disabling adaptive sync is not supported");
+			return false;
+		}
+	}
+
+	if (state->committed & WLR_OUTPUT_STATE_BUFFER) {
+		struct wlr_buffer *buffer = state->buffer;
+		uint32_t format = buffer_get_drm_format(buffer);
+		if (format != x11->x11_format->drm) {
+			wlr_log(WLR_DEBUG, "Unsupported buffer format");
+			return false;
+		}
+		struct wlr_shm_attributes shm;
+		if (wlr_buffer_get_shm(buffer, &shm)) {
+			const struct wlr_pixel_format_info *info = drm_get_pixel_format_info(format);
+			if (shm.stride != pixel_format_info_min_stride(info, shm.width)) {
+				// xcb_shm_create_pixmap() does not allow arbitrary strides.
+				wlr_log(WLR_DEBUG, "Unsupported shm buffer stride");
+				return false;
+			}
+		}
+	}
+
+	if (state->committed & WLR_OUTPUT_STATE_MODE) {
+		assert(state->mode_type == WLR_OUTPUT_STATE_MODE_CUSTOM);
+
+		if (state->custom_mode.refresh != 0) {
+			wlr_log(WLR_DEBUG, "Refresh rates are not supported");
+			return false;
+		}
+	}
+
+	return true;
+}
+
+static void WLR_backend_x11_output_c_destroy_x11_buffer(struct wlr_x11_buffer *buffer) {
+	if (!buffer) {
+		return;
+	}
+	wl_list_remove(&buffer->buffer_destroy.link);
+	wl_list_remove(&buffer->link);
+	xcb_free_pixmap(buffer->x11->xcb, buffer->pixmap);
+	for (size_t i = 0; i < buffer->n_busy; i++) {
+		wlr_buffer_unlock(buffer->buffer);
+	}
+	free(buffer);
+}
+
+static void WLR_backend_x11_output_c_buffer_handle_buffer_destroy(struct wl_listener *listener,
+		void *data) {
+	struct wlr_x11_buffer *buffer =
+		wl_container_of(listener, buffer, buffer_destroy);
+	WLR_backend_x11_output_c_destroy_x11_buffer(buffer);
+}
+
+static xcb_pixmap_t WLR_backend_x11_output_c_import_dmabuf(struct wlr_x11_output *output,
+		struct wlr_dmabuf_attributes *dmabuf) {
+	struct wlr_x11_backend *x11 = output->x11;
+
+	if (dmabuf->format != x11->x11_format->drm) {
+		// The pixmap's depth must match the window's depth, otherwise Present
+		// will throw a Match error
+		return XCB_PIXMAP_NONE;
+	}
+
+	// xcb closes the FDs after sending them, so we need to dup them here
+	struct wlr_dmabuf_attributes dup_attrs = {0};
+	if (!wlr_dmabuf_attributes_copy(&dup_attrs, dmabuf)) {
+		return XCB_PIXMAP_NONE;
+	}
+
+	const struct wlr_x11_format *x11_fmt = x11->x11_format;
+	xcb_pixmap_t pixmap = xcb_generate_id(x11->xcb);
+
+	if (x11->dri3_major_version > 1 || x11->dri3_minor_version >= 2) {
+		if (dmabuf->n_planes > 4) {
+			wlr_dmabuf_attributes_finish(&dup_attrs);
+			return XCB_PIXMAP_NONE;
+		}
+		xcb_dri3_pixmap_from_buffers(x11->xcb, pixmap, output->win,
+			dmabuf->n_planes, dmabuf->width, dmabuf->height, dmabuf->stride[0],
+			dmabuf->offset[0], dmabuf->stride[1], dmabuf->offset[1],
+			dmabuf->stride[2], dmabuf->offset[2], dmabuf->stride[3],
+			dmabuf->offset[3], x11_fmt->depth, x11_fmt->bpp, dmabuf->modifier,
+			dup_attrs.fd);
+	} else {
+		// PixmapFromBuffers requires DRI3 1.2
+		if (dmabuf->n_planes != 1
+				|| dmabuf->modifier != DRM_FORMAT_MOD_INVALID) {
+			wlr_dmabuf_attributes_finish(&dup_attrs);
+			return XCB_PIXMAP_NONE;
+		}
+		xcb_dri3_pixmap_from_buffer(x11->xcb, pixmap, output->win,
+			dmabuf->height * dmabuf->stride[0], dmabuf->width, dmabuf->height,
+			dmabuf->stride[0], x11_fmt->depth, x11_fmt->bpp, dup_attrs.fd[0]);
+	}
+
+	return pixmap;
+}
+
+static xcb_pixmap_t WLR_backend_x11_output_c_import_shm(struct wlr_x11_output *output,
+		struct wlr_shm_attributes *shm) {
+	struct wlr_x11_backend *x11 = output->x11;
+
+	if (shm->format != x11->x11_format->drm) {
+		// The pixmap's depth must match the window's depth, otherwise Present
+		// will throw a Match error
+		return XCB_PIXMAP_NONE;
+	}
+
+	const struct wlr_pixel_format_info *info = drm_get_pixel_format_info(shm->format);
+	if (shm->stride != pixel_format_info_min_stride(info, shm->width)) {
+		// xcb_shm_create_pixmap() does not allow arbitrary strides.
+		return XCB_PIXMAP_NONE;
+	}
+
+	// xcb closes the FD after sending it
+	int fd = fcntl(shm->fd, F_DUPFD_CLOEXEC, 0);
+	if (fd < 0) {
+		wlr_log_errno(WLR_ERROR, "fcntl(F_DUPFD_CLOEXEC) failed");
+		return XCB_PIXMAP_NONE;
+	}
+
+	xcb_shm_seg_t seg = xcb_generate_id(x11->xcb);
+	xcb_shm_attach_fd(x11->xcb, seg, fd, false);
+
+	xcb_pixmap_t pixmap = xcb_generate_id(x11->xcb);
+	xcb_shm_create_pixmap(x11->xcb, pixmap, output->win, shm->width,
+		shm->height, x11->x11_format->depth, seg, shm->offset);
+
+	xcb_shm_detach(x11->xcb, seg);
+
+	return pixmap;
+}
+
+static struct wlr_x11_buffer *WLR_backend_x11_output_c_create_x11_buffer(struct wlr_x11_output *output,
+		struct wlr_buffer *wlr_buffer) {
+	struct wlr_x11_backend *x11 = output->x11;
+	xcb_pixmap_t pixmap = XCB_PIXMAP_NONE;
+
+	struct wlr_dmabuf_attributes dmabuf_attrs;
+	struct wlr_shm_attributes shm_attrs;
+	if (wlr_buffer_get_dmabuf(wlr_buffer, &dmabuf_attrs)) {
+		pixmap = WLR_backend_x11_output_c_import_dmabuf(output, &dmabuf_attrs);
+	} else if (wlr_buffer_get_shm(wlr_buffer, &shm_attrs)) {
+		pixmap = WLR_backend_x11_output_c_import_shm(output, &shm_attrs);
+	}
+
+	if (pixmap == XCB_PIXMAP_NONE) {
+		return NULL;
+	}
+
+	struct wlr_x11_buffer *buffer = calloc(1, sizeof(*buffer));
+	if (!buffer) {
+		xcb_free_pixmap(x11->xcb, pixmap);
+		return NULL;
+	}
+	buffer->buffer = wlr_buffer_lock(wlr_buffer);
+	buffer->n_busy = 1;
+	buffer->pixmap = pixmap;
+	buffer->x11 = x11;
+	wl_list_insert(&output->buffers, &buffer->link);
+
+	buffer->buffer_destroy.notify = WLR_backend_x11_output_c_buffer_handle_buffer_destroy;
+	wl_signal_add(&wlr_buffer->events.destroy, &buffer->buffer_destroy);
+
+	return buffer;
+}
+
+static struct wlr_x11_buffer *WLR_backend_x11_output_c_get_or_create_x11_buffer(
+		struct wlr_x11_output *output, struct wlr_buffer *wlr_buffer) {
+	struct wlr_x11_buffer *buffer;
+	wl_list_for_each(buffer, &output->buffers, link) {
+		if (buffer->buffer == wlr_buffer) {
+			wlr_buffer_lock(buffer->buffer);
+			buffer->n_busy++;
+			return buffer;
+		}
+	}
+
+	return WLR_backend_x11_output_c_create_x11_buffer(output, wlr_buffer);
+}
+
+static bool WLR_backend_x11_output_c_output_commit_buffer(struct wlr_x11_output *output,
+		const struct wlr_output_state *state) {
+	struct wlr_x11_backend *x11 = output->x11;
+
+	struct wlr_buffer *buffer = state->buffer;
+	struct wlr_x11_buffer *x11_buffer =
+		WLR_backend_x11_output_c_get_or_create_x11_buffer(output, buffer);
+	if (!x11_buffer) {
+		goto error;
+	}
+
+	xcb_xfixes_region_t region = XCB_NONE;
+	if (state->committed & WLR_OUTPUT_STATE_DAMAGE) {
+		pixman_region32_union(&output->exposed, &output->exposed, &state->damage);
+
+		int rects_len = 0;
+		const pixman_box32_t *rects = pixman_region32_rectangles(&output->exposed, &rects_len);
+
+		xcb_rectangle_t *xcb_rects = calloc(rects_len, sizeof(xcb_rectangle_t));
+		if (!xcb_rects) {
+			goto error;
+		}
+
+		for (int i = 0; i < rects_len; i++) {
+			const pixman_box32_t *box = &rects[i];
+			xcb_rects[i] = (struct xcb_rectangle_t){
+				.x = box->x1,
+				.y = box->y1,
+				.width = box->x2 - box->x1,
+				.height = box->y2 - box->y1,
+			};
+		}
+
+		region = xcb_generate_id(x11->xcb);
+		xcb_xfixes_create_region(x11->xcb, region, rects_len, xcb_rects);
+
+		free(xcb_rects);
+	}
+
+	pixman_region32_clear(&output->exposed);
+
+	uint32_t serial = output->wlr_output.commit_seq;
+	uint32_t options = 0;
+	uint64_t target_msc = output->last_msc ? output->last_msc + 1 : 0;
+	xcb_present_pixmap(x11->xcb, output->win, x11_buffer->pixmap, serial,
+		0, region, 0, 0, XCB_NONE, XCB_NONE, XCB_NONE, options, target_msc,
+		0, 0, 0, NULL);
+
+	if (region != XCB_NONE) {
+		xcb_xfixes_destroy_region(x11->xcb, region);
+	}
+
+	return true;
+
+error:
+	WLR_backend_x11_output_c_destroy_x11_buffer(x11_buffer);
+	return false;
+}
+
+static bool WLR_backend_x11_output_c_output_commit(struct wlr_output *wlr_output,
+		const struct wlr_output_state *state) {
+	struct wlr_x11_output *output = WLR_backend_x11_output_c_get_x11_output_from_output(wlr_output);
+	struct wlr_x11_backend *x11 = output->x11;
+
+	if (!WLR_backend_x11_output_c_output_test(wlr_output, state)) {
+		return false;
+	}
+
+	if (state->committed & WLR_OUTPUT_STATE_ENABLED) {
+		if (state->enabled) {
+			xcb_map_window(x11->xcb, output->win);
+		} else {
+			xcb_unmap_window(x11->xcb, output->win);
+		}
+	}
+
+	if (state->committed & WLR_OUTPUT_STATE_MODE) {
+		if (!WLR_backend_x11_output_c_output_set_custom_mode(wlr_output,
+				state->custom_mode.width,
+				state->custom_mode.height,
+				state->custom_mode.refresh)) {
+			return false;
+		}
+	}
+
+	if (state->committed & WLR_OUTPUT_STATE_BUFFER) {
+		if (!WLR_backend_x11_output_c_output_commit_buffer(output, state)) {
+			return false;
+		}
+	} else if (output_pending_enabled(wlr_output, state)) {
+		uint32_t serial = output->wlr_output.commit_seq;
+		uint64_t target_msc = output->last_msc ? output->last_msc + 1 : 0;
+		xcb_present_notify_msc(x11->xcb, output->win, serial, target_msc, 0, 0);
+	}
+
+	xcb_flush(x11->xcb);
+
+	return true;
+}
+
+static void WLR_backend_x11_output_c_update_x11_output_cursor(struct wlr_x11_output *output,
+		int32_t hotspot_x, int32_t hotspot_y) {
+	struct wlr_x11_backend *x11 = output->x11;
+
+	xcb_cursor_t cursor = x11->transparent_cursor;
+
+	if (output->cursor.pic != XCB_NONE) {
+		cursor = xcb_generate_id(x11->xcb);
+		xcb_render_create_cursor(x11->xcb, cursor, output->cursor.pic,
+			hotspot_x, hotspot_y);
+	}
+
+	uint32_t values[] = {cursor};
+	xcb_change_window_attributes(x11->xcb, output->win,
+		XCB_CW_CURSOR, values);
+	xcb_flush(x11->xcb);
+
+	if (cursor != x11->transparent_cursor) {
+		xcb_free_cursor(x11->xcb, cursor);
+	}
+}
+
+static bool WLR_backend_x11_output_c_output_cursor_to_picture(struct wlr_x11_output *output,
+		struct wlr_buffer *buffer) {
+	struct wlr_x11_backend *x11 = output->x11;
+	struct wlr_renderer *renderer = output->wlr_output.renderer;
+
+	if (output->cursor.pic != XCB_NONE) {
+		xcb_render_free_picture(x11->xcb, output->cursor.pic);
+	}
+	output->cursor.pic = XCB_NONE;
+
+	if (buffer == NULL) {
+		return true;
+	}
+
+	struct wlr_texture *texture = wlr_texture_from_buffer(renderer, buffer);
+	if (!texture) {
+		return false;
+	}
+
+	int depth = 32;
+	int stride = texture->width * 4;
+	uint8_t *data = malloc(texture->height * stride);
+	if (data == NULL) {
+		wlr_texture_destroy(texture);
+		return false;
+	}
+
+	bool result = wlr_texture_read_pixels(texture, &(struct wlr_texture_read_pixels_options) {
+		.format = DRM_FORMAT_ARGB8888,
+		.stride = stride,
+		.data = data,
+	});
+
+	wlr_texture_destroy(texture);
+
+	if (!result) {
+		free(data);
+		return false;
+	}
+
+	xcb_pixmap_t pix = xcb_generate_id(x11->xcb);
+	xcb_create_pixmap(x11->xcb, depth, pix, output->win,
+		buffer->width, buffer->height);
+
+	output->cursor.pic = xcb_generate_id(x11->xcb);
+	xcb_render_create_picture(x11->xcb, output->cursor.pic,
+		pix, x11->argb32, 0, 0);
+
+	xcb_gcontext_t gc = xcb_generate_id(x11->xcb);
+	xcb_create_gc(x11->xcb, gc, pix, 0, NULL);
+
+	xcb_put_image(x11->xcb, XCB_IMAGE_FORMAT_Z_PIXMAP,
+		pix, gc, buffer->width, buffer->height, 0, 0, 0, depth,
+		stride * buffer->height * sizeof(uint8_t), data);
+	free(data);
+	xcb_free_gc(x11->xcb, gc);
+	xcb_free_pixmap(x11->xcb, pix);
+
+	return true;
+}
+
+static bool WLR_backend_x11_output_c_output_set_cursor(struct wlr_output *wlr_output,
+		struct wlr_buffer *buffer, int32_t hotspot_x, int32_t hotspot_y) {
+	struct wlr_x11_output *output = WLR_backend_x11_output_c_get_x11_output_from_output(wlr_output);
+	struct wlr_x11_backend *x11 = output->x11;
+
+	if (x11->argb32 == XCB_NONE) {
+		return false;
+	}
+
+	if (buffer != NULL) {
+		if (hotspot_x < 0) {
+			hotspot_x = 0;
+		}
+		if (hotspot_x > buffer->width) {
+			hotspot_x = buffer->width;
+		}
+		if (hotspot_y < 0) {
+			hotspot_y = 0;
+		}
+		if (hotspot_y > buffer->height) {
+			hotspot_y = buffer->height;
+		}
+	}
+
+	bool success = WLR_backend_x11_output_c_output_cursor_to_picture(output, buffer);
+
+	WLR_backend_x11_output_c_update_x11_output_cursor(output, hotspot_x, hotspot_y);
+
+	return success;
+}
+
+static bool WLR_backend_x11_output_c_output_move_cursor(struct wlr_output *_output, int x, int y) {
+	// TODO: only return true if x == current x and y == current y
+	return true;
+}
+
+static const struct wlr_drm_format_set *WLR_backend_x11_output_c_output_get_primary_formats(
+		struct wlr_output *wlr_output, uint32_t buffer_caps) {
+	struct wlr_x11_output *output = WLR_backend_x11_output_c_get_x11_output_from_output(wlr_output);
+	struct wlr_x11_backend *x11 = output->x11;
+
+	if (x11->have_dri3 && (buffer_caps & WLR_BUFFER_CAP_DMABUF)) {
+		return &output->x11->primary_dri3_formats;
+	} else if (x11->have_shm && (buffer_caps & WLR_BUFFER_CAP_SHM)) {
+		return &output->x11->primary_shm_formats;
+	}
+	return NULL;
+}
+
+static const struct wlr_output_impl WLR_backend_x11_output_c_output_impl = {
+	.destroy = WLR_backend_x11_output_c_output_destroy,
+	.test = WLR_backend_x11_output_c_output_test,
+	.commit = WLR_backend_x11_output_c_output_commit,
+	.set_cursor = WLR_backend_x11_output_c_output_set_cursor,
+	.move_cursor = WLR_backend_x11_output_c_output_move_cursor,
+	.get_primary_formats = WLR_backend_x11_output_c_output_get_primary_formats,
+};
+
+struct wlr_output *wlr_x11_output_create(struct wlr_backend *backend) {
+	struct wlr_x11_backend *x11 = get_x11_backend_from_backend(backend);
+
+	if (!x11->started) {
+		++x11->requested_outputs;
+		return NULL;
+	}
+
+	struct wlr_x11_output *output = calloc(1, sizeof(*output));
+	if (output == NULL) {
+		return NULL;
+	}
+	output->x11 = x11;
+	wl_list_init(&output->buffers);
+	pixman_region32_init(&output->exposed);
+
+	struct wlr_output *wlr_output = &output->wlr_output;
+
+	struct wlr_output_state state;
+	wlr_output_state_init(&state);
+	wlr_output_state_set_custom_mode(&state, 1024, 768, 0);
+
+	wlr_output_init(wlr_output, &x11->backend, &WLR_backend_x11_output_c_output_impl, x11->event_loop, &state);
+	wlr_output_state_finish(&state);
+
+	size_t output_num = ++WLR_backend_x11_output_c_last_output_num;
+
+	char name[64];
+	snprintf(name, sizeof(name), "X11-%zu", output_num);
+	wlr_output_set_name(wlr_output, name);
+
+	WLR_backend_x11_output_c_parse_xcb_setup(wlr_output, x11->xcb);
+
+	char description[128];
+	snprintf(description, sizeof(description), "X11 output %zu", output_num);
+	wlr_output_set_description(wlr_output, description);
+
+	// The X11 protocol requires us to set a colormap and border pixel if the
+	// depth doesn't match the root window's
+	uint32_t mask = XCB_CW_BORDER_PIXEL | XCB_CW_EVENT_MASK |
+		XCB_CW_COLORMAP | XCB_CW_CURSOR;
+	uint32_t values[] = {
+		0,
+		XCB_EVENT_MASK_EXPOSURE | XCB_EVENT_MASK_STRUCTURE_NOTIFY,
+		x11->colormap,
+		x11->transparent_cursor,
+	};
+	output->win = xcb_generate_id(x11->xcb);
+	xcb_create_window(x11->xcb, x11->depth->depth, output->win,
+		x11->screen->root, 0, 0, wlr_output->width, wlr_output->height, 0,
+		XCB_WINDOW_CLASS_INPUT_OUTPUT, x11->visualid, mask, values);
+
+	output->win_width = wlr_output->width;
+	output->win_height = wlr_output->height;
+
+	struct {
+		xcb_input_event_mask_t head;
+		xcb_input_xi_event_mask_t mask;
+	} xinput_mask = {
+		.head = { .deviceid = XCB_INPUT_DEVICE_ALL_MASTER, .mask_len = 1 },
+		.mask = XCB_INPUT_XI_EVENT_MASK_KEY_PRESS |
+			XCB_INPUT_XI_EVENT_MASK_KEY_RELEASE |
+			XCB_INPUT_XI_EVENT_MASK_BUTTON_PRESS |
+			XCB_INPUT_XI_EVENT_MASK_BUTTON_RELEASE |
+			XCB_INPUT_XI_EVENT_MASK_MOTION |
+			XCB_INPUT_XI_EVENT_MASK_TOUCH_BEGIN |
+			XCB_INPUT_XI_EVENT_MASK_TOUCH_END |
+			XCB_INPUT_XI_EVENT_MASK_TOUCH_UPDATE,
+	};
+	xcb_input_xi_select_events(x11->xcb, output->win, 1, &xinput_mask.head);
+
+	uint32_t present_mask = XCB_PRESENT_EVENT_MASK_IDLE_NOTIFY |
+		XCB_PRESENT_EVENT_MASK_COMPLETE_NOTIFY;
+	output->present_event_id = xcb_generate_id(x11->xcb);
+	xcb_present_select_input(x11->xcb, output->present_event_id, output->win,
+		present_mask);
+
+	xcb_change_property(x11->xcb, XCB_PROP_MODE_REPLACE, output->win,
+		x11->atoms.wm_protocols, XCB_ATOM_ATOM, 32, 1,
+		&x11->atoms.wm_delete_window);
+
+	uint32_t enabled = 1;
+	xcb_change_property(x11->xcb, XCB_PROP_MODE_REPLACE, output->win,
+		x11->atoms.variable_refresh, XCB_ATOM_CARDINAL, 32, 1,
+		&enabled);
+	wlr_output->adaptive_sync_status = WLR_OUTPUT_ADAPTIVE_SYNC_ENABLED;
+
+	wlr_x11_output_set_title(wlr_output, NULL);
+
+	xcb_flush(x11->xcb);
+
+	wl_list_insert(&x11->outputs, &output->link);
+
+	wlr_pointer_init(&output->pointer, &x11_pointer_impl, "x11-pointer");
+	output->pointer.output_name = strdup(wlr_output->name);
+
+	wlr_touch_init(&output->touch, &x11_touch_impl, "x11-touch");
+	output->touch.output_name = strdup(wlr_output->name);
+	wl_list_init(&output->touchpoints);
+
+	wl_signal_emit_mutable(&x11->backend.events.new_output, wlr_output);
+	wl_signal_emit_mutable(&x11->backend.events.new_input, &output->pointer.base);
+	wl_signal_emit_mutable(&x11->backend.events.new_input, &output->touch.base);
+
+	return wlr_output;
+}
+
+void handle_x11_configure_notify(struct wlr_x11_output *output,
+		xcb_configure_notify_event_t *ev) {
+	if (ev->width == 0 || ev->height == 0) {
+		wlr_log(WLR_DEBUG,
+			"Ignoring X11 configure event for height=%d, width=%d",
+			ev->width, ev->height);
+		return;
+	}
+
+	output->win_width = ev->width;
+	output->win_height = ev->height;
+
+	struct wlr_output_state state;
+	wlr_output_state_init(&state);
+	wlr_output_state_set_custom_mode(&state, ev->width, ev->height, 0);
+	wlr_output_send_request_state(&output->wlr_output, &state);
+	wlr_output_state_finish(&state);
+}
+
+bool wlr_output_is_x11(const struct wlr_output *wlr_output) {
+	return wlr_output->impl == &WLR_backend_x11_output_c_output_impl;
+}
+
+void wlr_x11_output_set_title(struct wlr_output *output, const char *title) {
+	struct wlr_x11_output *x11_output = WLR_backend_x11_output_c_get_x11_output_from_output(output);
+
+	char wl_title[32];
+	if (title == NULL) {
+		if (snprintf(wl_title, sizeof(wl_title), "wlroots - %s", output->name) <= 0) {
+			return;
+		}
+		title = wl_title;
+	}
+
+	xcb_change_property(x11_output->x11->xcb, XCB_PROP_MODE_REPLACE, x11_output->win,
+		x11_output->x11->atoms.net_wm_name, x11_output->x11->atoms.utf8_string, 8,
+		strlen(title), title);
+}
+
+static struct wlr_x11_buffer *WLR_backend_x11_output_c_get_x11_buffer(struct wlr_x11_output *output,
+		xcb_pixmap_t pixmap) {
+	struct wlr_x11_buffer *buffer;
+	wl_list_for_each(buffer, &output->buffers, link) {
+		if (buffer->pixmap == pixmap) {
+			return buffer;
+		}
+	}
+	return NULL;
+}
+
+void handle_x11_present_event(struct wlr_x11_backend *x11,
+		xcb_ge_generic_event_t *event) {
+	struct wlr_x11_output *output;
+
+	switch (event->event_type) {
+	case XCB_PRESENT_EVENT_IDLE_NOTIFY:;
+		xcb_present_idle_notify_event_t *idle_notify =
+			(xcb_present_idle_notify_event_t *)event;
+
+		output = get_x11_output_from_window_id(x11, idle_notify->window);
+		if (!output) {
+			wlr_log(WLR_DEBUG, "Got PresentIdleNotify event for unknown window");
+			return;
+		}
+
+		struct wlr_x11_buffer *buffer =
+			WLR_backend_x11_output_c_get_x11_buffer(output, idle_notify->pixmap);
+		if (!buffer) {
+			wlr_log(WLR_DEBUG, "Got PresentIdleNotify event for unknown buffer");
+			return;
+		}
+
+		assert(buffer->n_busy > 0);
+		buffer->n_busy--;
+		wlr_buffer_unlock(buffer->buffer); // may destroy buffer
+		break;
+	case XCB_PRESENT_COMPLETE_NOTIFY:;
+		xcb_present_complete_notify_event_t *complete_notify =
+			(xcb_present_complete_notify_event_t *)event;
+
+		output = get_x11_output_from_window_id(x11, complete_notify->window);
+		if (!output) {
+			wlr_log(WLR_DEBUG, "Got PresentCompleteNotify event for unknown window");
+			return;
+		}
+
+		output->last_msc = complete_notify->msc;
+
+		uint32_t flags = 0;
+		if (complete_notify->mode == XCB_PRESENT_COMPLETE_MODE_FLIP) {
+			flags |= WLR_OUTPUT_PRESENT_ZERO_COPY;
+		}
+
+		bool presented = complete_notify->mode != XCB_PRESENT_COMPLETE_MODE_SKIP;
+		struct wlr_output_event_present present_event = {
+			.output = &output->wlr_output,
+			.commit_seq = complete_notify->serial,
+			.presented = presented,
+			.seq = complete_notify->msc,
+			.flags = flags,
+		};
+		timespec_from_nsec(&present_event.when, complete_notify->ust * 1000);
+		wlr_output_send_present(&output->wlr_output, &present_event);
+
+		wlr_output_send_frame(&output->wlr_output);
+		break;
+	default:
+		wlr_log(WLR_DEBUG, "Unhandled Present event %"PRIu16, event->event_type);
+	}
+}
+
+
+#endif /* WLR_HAS_X11_BACKEND */
+#if WLR_HAS_VULKAN_RENDERER
+/* ===== source: render/vulkan/pass.c ===== */
+#include <assert.h>
+#include <drm_fourcc.h>
+#include <stdlib.h>
+#include <unistd.h>
+
+
+static const struct wlr_render_pass_impl WLR_render_vulkan_pass_c_render_pass_impl;
+static const struct wlr_addon_interface WLR_render_vulkan_pass_c_vk_color_transform_impl;
+
+static struct wlr_vk_render_pass *WLR_render_vulkan_pass_c_get_render_pass(struct wlr_render_pass *wlr_pass) {
+	assert(wlr_pass->impl == &WLR_render_vulkan_pass_c_render_pass_impl);
+	struct wlr_vk_render_pass *pass = wl_container_of(wlr_pass, pass, base);
+	return pass;
+}
+
+static struct wlr_vk_color_transform *WLR_render_vulkan_pass_c_get_color_transform(
+		struct wlr_color_transform *c, struct wlr_vk_renderer *renderer) {
+	struct wlr_addon *a = wlr_addon_find(&c->addons, renderer, &WLR_render_vulkan_pass_c_vk_color_transform_impl);
+	if (!a) {
+		return NULL;
+	}
+	struct wlr_vk_color_transform *transform = wl_container_of(a, transform, addon);
+	return transform;
+}
+
+static void WLR_render_vulkan_pass_c_bind_pipeline(struct wlr_vk_render_pass *pass, VkPipeline pipeline) {
+	if (pipeline == pass->bound_pipeline) {
+		return;
+	}
+
+	vkCmdBindPipeline(pass->command_buffer->vk, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+	pass->bound_pipeline = pipeline;
+}
+
+static void WLR_render_vulkan_pass_c_convert_pixman_box_to_vk_rect(const pixman_box32_t *box, VkRect2D *rect) {
+	*rect = (VkRect2D){
+		.offset = { .x = box->x1, .y = box->y1 },
+		.extent = { .width = box->x2 - box->x1, .height = box->y2 - box->y1 },
+	};
+}
+
+static float WLR_render_vulkan_pass_c_color_to_linear(float non_linear) {
+	return pow(non_linear, 2.2);
+}
+
+static float WLR_render_vulkan_pass_c_color_to_linear_premult(float non_linear, float alpha) {
+	return (alpha == 0) ? 0 : WLR_render_vulkan_pass_c_color_to_linear(non_linear / alpha) * alpha;
+}
+
+static void WLR_render_vulkan_pass_c_pack_proj_matrix(const float mat3[9], float mat_packed[6]) {
+	float result[6] = {
+		mat3[0], mat3[1], mat3[2], mat3[3],
+		mat3[4], mat3[5],
+	};
+
+	memcpy(mat_packed, result, sizeof(result));
+}
+
+static void WLR_render_vulkan_pass_c_encode_color_matrix(const float mat3[9], float mat4[4][4]) {
+	float result[4][4] = {
+		{ mat3[0], mat3[1], mat3[2], 0 },
+		{ mat3[3], mat3[4], mat3[5], 0 },
+		{ mat3[6], mat3[7], mat3[8], 0 },
+		{ 0, 0, 0, 0 },
+	};
+
+	memcpy(mat4, result, sizeof(result));
+}
+
+static void WLR_render_vulkan_pass_c_render_pass_destroy(struct wlr_vk_render_pass *pass) {
+	struct wlr_vk_render_pass_texture *pass_texture;
+	wl_array_for_each(pass_texture, &pass->textures) {
+		wlr_drm_syncobj_timeline_unref(pass_texture->wait_timeline);
+	}
+
+	wlr_color_transform_unref(pass->color_transform);
+	wlr_drm_syncobj_timeline_unref(pass->signal_timeline);
+	rect_union_finish(&pass->updated_region);
+	wl_array_release(&pass->textures);
+	free(pass);
+}
+
+static bool WLR_render_vulkan_pass_c_render_pass_wait_render_buffer(struct wlr_vk_render_pass *pass,
+		VkSemaphoreSubmitInfoKHR *render_wait, uint32_t *render_wait_len_ptr) {
+	int sync_file_fds[WLR_DMABUF_MAX_PLANES];
+	for (size_t i = 0; i < WLR_DMABUF_MAX_PLANES; i++) {
+		sync_file_fds[i] = -1;
+	}
+
+	if (!vulkan_sync_render_buffer_acquire(pass->render_buffer, sync_file_fds)) {
+		return false;
+	}
+
+	for (size_t i = 0; i < WLR_DMABUF_MAX_PLANES; i++) {
+		if (sync_file_fds[i] < 0) {
+			continue;
+		}
+
+		VkSemaphore sem = vulkan_command_buffer_wait_sync_file(pass->renderer,
+			pass->command_buffer, *render_wait_len_ptr, sync_file_fds[i]);
+		if (sem == VK_NULL_HANDLE) {
+			close(sync_file_fds[i]);
+			continue;
+		}
+
+		render_wait[*render_wait_len_ptr] = (VkSemaphoreSubmitInfoKHR){
+			.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO_KHR,
+			.semaphore = sem,
+			.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT_KHR,
+		};
+
+		(*render_wait_len_ptr)++;
+	}
+
+	return true;
+}
+
+static bool WLR_render_vulkan_pass_c_unwrap_color_transform(struct wlr_color_transform *transform,
+		float matrix[static 9], enum wlr_color_transfer_function *tf) {
+	if (transform == NULL) {
+		wlr_matrix_identity(matrix);
+		*tf = WLR_COLOR_TRANSFER_FUNCTION_GAMMA22;
+		return true;
+	}
+	struct wlr_color_transform_inverse_eotf *eotf;
+	struct wlr_color_transform_matrix *as_matrix;
+	struct wlr_color_transform_pipeline *pipeline;
+	switch (transform->type) {
+	case WLR_COLOR_TRANSFORM_INVERSE_EOTF:
+		eotf = wlr_color_transform_inverse_eotf_from_base(transform);
+		wlr_matrix_identity(matrix);
+		*tf = eotf->tf;
+		return true;
+	case WLR_COLOR_TRANSFORM_MATRIX:
+		as_matrix = wlr_color_transform_matrix_from_base(transform);
+		memcpy(matrix, as_matrix->matrix, sizeof(float[9]));
+		*tf = WLR_COLOR_TRANSFER_FUNCTION_EXT_LINEAR;
+		return true;
+	case WLR_COLOR_TRANSFORM_PIPELINE:
+		pipeline = wlr_color_transform_pipeline_from_base(transform);
+		if (pipeline->len != 2
+				|| pipeline->transforms[0]->type != WLR_COLOR_TRANSFORM_MATRIX
+				|| pipeline->transforms[1]->type != WLR_COLOR_TRANSFORM_INVERSE_EOTF) {
+			return false;
+		}
+		as_matrix = wlr_color_transform_matrix_from_base(pipeline->transforms[0]);
+		eotf = wlr_color_transform_inverse_eotf_from_base(pipeline->transforms[1]);
+		memcpy(matrix, as_matrix->matrix, sizeof(float[9]));
+		*tf = eotf->tf;
+		return true;
+	case WLR_COLOR_TRANSFORM_LCMS2:
+	case WLR_COLOR_TRANSFORM_LUT_3X1D:
+		return false;
+	}
+	return false;
+}
+
+static bool WLR_render_vulkan_pass_c_render_pass_submit(struct wlr_render_pass *wlr_pass) {
+	struct wlr_vk_render_pass *pass = WLR_render_vulkan_pass_c_get_render_pass(wlr_pass);
+	struct wlr_vk_renderer *renderer = pass->renderer;
+	struct wlr_vk_command_buffer *render_cb = pass->command_buffer;
+	struct wlr_vk_render_buffer *render_buffer = pass->render_buffer;
+	struct wlr_vk_command_buffer *stage_cb = NULL;
+	VkSemaphoreSubmitInfoKHR *render_wait = NULL;
+	bool device_lost = false;
+
+	if (pass->failed) {
+		goto error;
+	}
+
+	if (vulkan_record_stage_cb(renderer) == VK_NULL_HANDLE) {
+		goto error;
+	}
+
+	stage_cb = renderer->stage.cb;
+	assert(stage_cb != NULL);
+	renderer->stage.cb = NULL;
+
+	if (pass->two_pass) {
+		// Apply output shader to map blend image to actual output image
+		vkCmdNextSubpass(render_cb->vk, VK_SUBPASS_CONTENTS_INLINE);
+
+		int width = pass->render_buffer->wlr_buffer->width;
+		int height = pass->render_buffer->wlr_buffer->height;
+
+		struct wlr_box output_box = { 0, 0, width, height };
+		float proj[9], final_matrix[9];
+		wlr_matrix_identity(proj);
+		wlr_matrix_project_box(final_matrix, &output_box,
+			WL_OUTPUT_TRANSFORM_NORMAL, proj);
+		wlr_matrix_multiply(final_matrix, pass->projection, final_matrix);
+
+		struct wlr_vk_vert_pcr_data vert_pcr_data = {
+			.uv_off = { 0, 0 },
+			.uv_size = { 1, 1 },
+		};
+		WLR_render_vulkan_pass_c_pack_proj_matrix(final_matrix, vert_pcr_data.proj_packed);
+
+		float matrix[9];
+		enum wlr_color_transfer_function tf = WLR_COLOR_TRANSFER_FUNCTION_GAMMA22;
+		bool need_lut = false;
+		size_t dim = 1;
+		struct wlr_vk_color_transform *transform = NULL;
+		if (pass->color_transform != NULL) {
+			transform = WLR_render_vulkan_pass_c_get_color_transform(pass->color_transform, renderer);
+			assert(transform);
+			need_lut = transform->lut_3d.dim > 0;
+			dim = need_lut ? transform->lut_3d.dim : 1;
+			memcpy(matrix, transform->color_matrix, sizeof(matrix));
+			tf = transform->inverse_eotf;
+		}
+		if (pass->color_transform == NULL || need_lut) {
+			wlr_matrix_identity(matrix);
+		}
+
+		struct wlr_vk_frag_output_pcr_data frag_pcr_data = {
+			.lut_3d_offset = 0.5f / dim,
+			.lut_3d_scale = (float)(dim - 1) / dim,
+		};
+
+		WLR_render_vulkan_pass_c_encode_color_matrix(matrix, frag_pcr_data.matrix);
+
+		VkPipeline pipeline = VK_NULL_HANDLE;
+		if (need_lut) {
+			pipeline = render_buffer->two_pass.render_setup->output_pipe_lut3d;
+		} else {
+			switch (tf) {
+			case WLR_COLOR_TRANSFER_FUNCTION_EXT_LINEAR:
+				pipeline = render_buffer->two_pass.render_setup->output_pipe_identity;
+				break;
+			case WLR_COLOR_TRANSFER_FUNCTION_SRGB:
+				pipeline = render_buffer->two_pass.render_setup->output_pipe_srgb;
+				break;
+			case WLR_COLOR_TRANSFER_FUNCTION_ST2084_PQ:
+				pipeline = render_buffer->two_pass.render_setup->output_pipe_pq;
+				break;
+			case WLR_COLOR_TRANSFER_FUNCTION_GAMMA22:
+				pipeline = render_buffer->two_pass.render_setup->output_pipe_gamma22;
+				break;
+			case WLR_COLOR_TRANSFER_FUNCTION_BT1886:
+				pipeline = render_buffer->two_pass.render_setup->output_pipe_bt1886;
+				break;
+			}
+		}
+		WLR_render_vulkan_pass_c_bind_pipeline(pass, pipeline);
+		vkCmdPushConstants(render_cb->vk, renderer->output_pipe_layout,
+			VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(vert_pcr_data), &vert_pcr_data);
+		vkCmdPushConstants(render_cb->vk, renderer->output_pipe_layout,
+			VK_SHADER_STAGE_FRAGMENT_BIT, sizeof(vert_pcr_data),
+			sizeof(frag_pcr_data), &frag_pcr_data);
+
+		VkDescriptorSet lut_ds;
+		if (need_lut) {
+			lut_ds = transform->lut_3d.ds;
+		} else {
+			lut_ds = renderer->output_ds_lut3d_dummy;
+		}
+		VkDescriptorSet ds[] = {
+			render_buffer->two_pass.blend_descriptor_set, // set 0
+			lut_ds, // set 1
+		};
+		size_t ds_len = sizeof(ds) / sizeof(ds[0]);
+		vkCmdBindDescriptorSets(render_cb->vk,
+			VK_PIPELINE_BIND_POINT_GRAPHICS, renderer->output_pipe_layout,
+			0, ds_len, ds, 0, NULL);
+
+		const pixman_region32_t *clip = rect_union_evaluate(&pass->updated_region);
+		int clip_rects_len;
+		const pixman_box32_t *clip_rects = pixman_region32_rectangles(
+			clip, &clip_rects_len);
+
+		if (clip_rects_len > 0) {
+			const VkDeviceSize instance_size = 4 * sizeof(float);
+			struct wlr_vk_buffer_span span = vulkan_get_stage_span(renderer,
+				clip_rects_len * instance_size, 16);
+			if (!span.buffer) {
+				pass->failed = true;
+				goto error;
+			}
+
+			float *instance_data = (float *)((char *)span.buffer->cpu_mapping + span.offset);
+			for (int i = 0; i < clip_rects_len; i++) {
+				const pixman_box32_t *b = &clip_rects[i];
+				instance_data[i * 4 + 0] = (float)b->x1 / width;
+				instance_data[i * 4 + 1] = (float)b->y1 / height;
+				instance_data[i * 4 + 2] = (float)(b->x2 - b->x1) / width;
+				instance_data[i * 4 + 3] = (float)(b->y2 - b->y1) / height;
+			}
+
+			VkDeviceSize vb_offset = span.offset;
+			vkCmdBindVertexBuffers(render_cb->vk, 0, 1, &span.buffer->buffer, &vb_offset);
+			vkCmdDraw(render_cb->vk, 4, clip_rects_len, 0, 0);
+		}
+	}
+
+	vkCmdEndRenderPass(render_cb->vk);
+
+	if (pass->timer != NULL) {
+		vkCmdWriteTimestamp(render_cb->vk, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
+			pass->timer->query_pool, 1);
+	}
+
+	size_t pass_textures_len = pass->textures.size / sizeof(struct wlr_vk_render_pass_texture);
+	size_t render_wait_cap = (1 + pass_textures_len) * WLR_DMABUF_MAX_PLANES;
+	render_wait = calloc(render_wait_cap, sizeof(*render_wait));
+	if (render_wait == NULL) {
+		wlr_log_errno(WLR_ERROR, "Allocation failed");
+		goto error;
+	}
+
+	uint32_t barrier_count = wl_list_length(&renderer->foreign_textures) + 1;
+	VkImageMemoryBarrier *acquire_barriers = calloc(barrier_count, sizeof(*acquire_barriers));
+	VkImageMemoryBarrier *release_barriers = calloc(barrier_count, sizeof(*release_barriers));
+	if (acquire_barriers == NULL || release_barriers == NULL) {
+		wlr_log_errno(WLR_ERROR, "Allocation failed");
+		free(acquire_barriers);
+		free(release_barriers);
+		goto error;
+	}
+
+	struct wlr_vk_texture *texture, *tmp_tex;
+	size_t idx = 0;
+	wl_list_for_each_safe(texture, tmp_tex, &renderer->foreign_textures, foreign_link) {
+		if (!texture->transitioned) {
+			texture->transitioned = true;
+		}
+
+		// acquire
+		acquire_barriers[idx] = (VkImageMemoryBarrier){
+			.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+			.srcQueueFamilyIndex = VK_QUEUE_FAMILY_FOREIGN_EXT,
+			.dstQueueFamilyIndex = renderer->dev->queue_family,
+			.image = texture->image,
+			.oldLayout = VK_IMAGE_LAYOUT_GENERAL,
+			.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+			.srcAccessMask = 0, // ignored anyways
+			.dstAccessMask = VK_ACCESS_SHADER_READ_BIT,
+			.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+			.subresourceRange.layerCount = 1,
+			.subresourceRange.levelCount = 1,
+		};
+
+		// release
+		release_barriers[idx] = (VkImageMemoryBarrier){
+			.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+			.srcQueueFamilyIndex = renderer->dev->queue_family,
+			.dstQueueFamilyIndex = VK_QUEUE_FAMILY_FOREIGN_EXT,
+			.image = texture->image,
+			.oldLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+			.newLayout = VK_IMAGE_LAYOUT_GENERAL,
+			.srcAccessMask = VK_ACCESS_SHADER_READ_BIT,
+			.dstAccessMask = 0, // ignored anyways
+			.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+			.subresourceRange.layerCount = 1,
+			.subresourceRange.levelCount = 1,
+		};
+
+		++idx;
+
+		wl_list_remove(&texture->foreign_link);
+		texture->owned = false;
+	}
+
+	uint32_t render_wait_len = 0;
+	struct wlr_vk_render_pass_texture *pass_texture;
+	wl_array_for_each(pass_texture, &pass->textures) {
+		int sync_file_fds[WLR_DMABUF_MAX_PLANES];
+		for (size_t i = 0; i < WLR_DMABUF_MAX_PLANES; i++) {
+			sync_file_fds[i] = -1;
+		}
+
+		if (pass_texture->wait_timeline) {
+			int sync_file_fd = wlr_drm_syncobj_timeline_export_sync_file(pass_texture->wait_timeline, pass_texture->wait_point);
+			if (sync_file_fd < 0) {
+				wlr_log(WLR_ERROR, "Failed to export wait timeline point as sync_file");
+				continue;
+			}
+
+			sync_file_fds[0] = sync_file_fd;
+		} else {
+			struct wlr_vk_texture *texture = pass_texture->texture;
+			if (!vulkan_sync_foreign_texture_acquire(texture, sync_file_fds)) {
+				wlr_log(WLR_ERROR, "Failed to wait for foreign texture DMA-BUF fence");
+				continue;
+			}
+		}
+
+		for (size_t i = 0; i < WLR_DMABUF_MAX_PLANES; i++) {
+			if (sync_file_fds[i] < 0) {
+				continue;
+			}
+
+			VkSemaphore sem = vulkan_command_buffer_wait_sync_file(renderer, render_cb,
+				render_wait_len, sync_file_fds[i]);
+			if (sem == VK_NULL_HANDLE) {
+				close(sync_file_fds[i]);
+				continue;
+			}
+
+			render_wait[render_wait_len] = (VkSemaphoreSubmitInfoKHR){
+				.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO_KHR,
+				.semaphore = sem,
+				.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT_KHR,
+			};
+
+			render_wait_len++;
+		}
+	}
+
+	if (!WLR_render_vulkan_pass_c_render_pass_wait_render_buffer(pass, render_wait, &render_wait_len)) {
+		wlr_log(WLR_ERROR, "Failed to wait for render buffer DMA-BUF fence");
+	}
+
+	// also add acquire/release barriers for the current render buffer
+	VkImageLayout src_layout = VK_IMAGE_LAYOUT_GENERAL;
+	if (!pass->render_buffer_out->transitioned) {
+		src_layout = VK_IMAGE_LAYOUT_PREINITIALIZED;
+		pass->render_buffer_out->transitioned = true;
+	}
+
+	if (pass->two_pass) {
+		// On the first frame the clear render pass transitions the blend
+		// image from undefined and we just mark it transitioned. On every
+		// frame after, the previous frame left it read-only, so we change
+		// it back to a color attachment before the render pass starts
+		if (render_buffer->two_pass.blend_transitioned) {
+			VkImageMemoryBarrier blend_acq_barrier = {
+				.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+				.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+				.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+				.image = render_buffer->two_pass.blend_image,
+				.oldLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+				.newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+				.srcAccessMask = VK_ACCESS_SHADER_READ_BIT,
+				.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+				.subresourceRange = {
+					.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+					.layerCount = 1,
+					.levelCount = 1,
+				},
+			};
+			vkCmdPipelineBarrier(stage_cb->vk, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+				VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+				0, 0, NULL, 0, NULL, 1, &blend_acq_barrier);
+		} else {
+			render_buffer->two_pass.blend_transitioned = true;
+		}
+	}
+
+	// acquire render buffer before rendering
+	acquire_barriers[idx] = (VkImageMemoryBarrier){
+		.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+		.srcQueueFamilyIndex = VK_QUEUE_FAMILY_FOREIGN_EXT,
+		.dstQueueFamilyIndex = renderer->dev->queue_family,
+		.image = render_buffer->image,
+		.oldLayout = src_layout,
+		.newLayout = VK_IMAGE_LAYOUT_GENERAL,
+		.srcAccessMask = 0, // ignored anyways
+		.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT |
+			VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+		.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+		.subresourceRange.layerCount = 1,
+		.subresourceRange.levelCount = 1,
+	};
+
+	// release render buffer after rendering
+	release_barriers[idx] = (VkImageMemoryBarrier){
+		.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+		.srcQueueFamilyIndex = renderer->dev->queue_family,
+		.dstQueueFamilyIndex = VK_QUEUE_FAMILY_FOREIGN_EXT,
+		.image = render_buffer->image,
+		.oldLayout = VK_IMAGE_LAYOUT_GENERAL,
+		.newLayout = VK_IMAGE_LAYOUT_GENERAL,
+		.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT |
+			VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+		.dstAccessMask = 0, // ignored anyways
+		.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+		.subresourceRange.layerCount = 1,
+		.subresourceRange.levelCount = 1,
+	};
+
+	++idx;
+
+	vkCmdPipelineBarrier(stage_cb->vk, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+		VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+		0, 0, NULL, 0, NULL, barrier_count, acquire_barriers);
+
+	vkCmdPipelineBarrier(render_cb->vk, VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT,
+		VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, NULL, 0, NULL,
+		barrier_count, release_barriers);
+
+	free(acquire_barriers);
+	free(release_barriers);
+
+	// No semaphores needed here.
+	// We don't need a semaphore from the stage/transfer submission
+	// to the render submissions since they are on the same queue
+	// and we have a renderpass dependency for that.
+	uint64_t stage_timeline_point = vulkan_end_command_buffer(stage_cb, renderer);
+	if (stage_timeline_point == 0) {
+		goto error;
+	}
+
+	VkCommandBufferSubmitInfoKHR stage_cb_info = {
+		.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO_KHR,
+		.commandBuffer = stage_cb->vk,
+	};
+	VkSemaphoreSubmitInfoKHR stage_signal = {
+		.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO_KHR,
+		.semaphore = renderer->timeline_semaphore,
+		.value = stage_timeline_point,
+	};
+	VkSubmitInfo2KHR stage_submit = {
+		.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2_KHR,
+		.commandBufferInfoCount = 1,
+		.pCommandBufferInfos = &stage_cb_info,
+		.signalSemaphoreInfoCount = 1,
+		.pSignalSemaphoreInfos = &stage_signal,
+	};
+
+	VkSemaphoreSubmitInfoKHR stage_wait;
+	if (renderer->stage.last_timeline_point > 0) {
+		stage_wait = (VkSemaphoreSubmitInfoKHR){
+			.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO_KHR,
+			.semaphore = renderer->timeline_semaphore,
+			.value = renderer->stage.last_timeline_point,
+			.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT_KHR,
+		};
+
+		stage_submit.waitSemaphoreInfoCount = 1;
+		stage_submit.pWaitSemaphoreInfos = &stage_wait;
+	}
+
+	renderer->stage.last_timeline_point = stage_timeline_point;
+
+	uint64_t render_timeline_point = vulkan_end_command_buffer(render_cb, renderer);
+	if (render_timeline_point == 0) {
+		goto error;
+	}
+
+	uint32_t render_signal_len = 1;
+	VkSemaphoreSubmitInfoKHR render_signal[2] = {0};
+	render_signal[0] = (VkSemaphoreSubmitInfoKHR){
+		.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO_KHR,
+		.semaphore = renderer->timeline_semaphore,
+		.value = render_timeline_point,
+	};
+	if (renderer->dev->implicit_sync_interop || pass->signal_timeline != NULL) {
+		if (render_cb->binary_semaphore == VK_NULL_HANDLE) {
+			VkExportSemaphoreCreateInfo export_info = {
+				.sType = VK_STRUCTURE_TYPE_EXPORT_SEMAPHORE_CREATE_INFO,
+				.handleTypes = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT,
+			};
+			VkSemaphoreCreateInfo semaphore_info = {
+				.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO,
+				.pNext = &export_info,
+			};
+			VkResult res = vkCreateSemaphore(renderer->dev->dev, &semaphore_info,
+				NULL, &render_cb->binary_semaphore);
+			if (res != VK_SUCCESS) {
+				wlr_vk_error("vkCreateSemaphore", res);
+				goto error;
+			}
+		}
+
+		render_signal[render_signal_len++] = (VkSemaphoreSubmitInfoKHR){
+			.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO_KHR,
+			.semaphore = render_cb->binary_semaphore,
+		};
+	}
+
+	VkCommandBufferSubmitInfoKHR render_cb_info = {
+		.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO_KHR,
+		.commandBuffer = render_cb->vk,
+	};
+	VkSubmitInfo2KHR render_submit = {
+		.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2_KHR,
+		.waitSemaphoreInfoCount = render_wait_len,
+		.pWaitSemaphoreInfos = render_wait,
+		.commandBufferInfoCount = 1,
+		.pCommandBufferInfos = &render_cb_info,
+		.signalSemaphoreInfoCount = render_signal_len,
+		.pSignalSemaphoreInfos = render_signal,
+	};
+
+	VkSubmitInfo2KHR submit_info[] = { stage_submit, render_submit };
+	VkResult res = renderer->dev->api.vkQueueSubmit2KHR(renderer->dev->queue, 2, submit_info, VK_NULL_HANDLE);
+
+	if (res != VK_SUCCESS) {
+		device_lost = res == VK_ERROR_DEVICE_LOST;
+		wlr_vk_error("vkQueueSubmit", res);
+		goto error;
+	}
+
+	free(render_wait);
+
+	vulkan_stage_mark_submit(renderer, render_timeline_point);
+
+	if (!vulkan_sync_render_pass_release(renderer, pass)) {
+		wlr_log(WLR_ERROR, "Failed to sync render buffer");
+	}
+
+	WLR_render_vulkan_pass_c_render_pass_destroy(pass);
+	wlr_buffer_unlock(render_buffer->wlr_buffer);
+	return true;
+
+error:
+	free(render_wait);
+	vulkan_reset_command_buffer(stage_cb);
+	vulkan_reset_command_buffer(render_cb);
+	wlr_buffer_unlock(render_buffer->wlr_buffer);
+	WLR_render_vulkan_pass_c_render_pass_destroy(pass);
+
+	if (device_lost) {
+		wl_signal_emit_mutable(&renderer->wlr_renderer.events.lost, NULL);
+	}
+
+	return false;
+}
+
+static void WLR_render_vulkan_pass_c_render_pass_mark_box_updated(struct wlr_vk_render_pass *pass,
+		const pixman_box32_t *box) {
+	if (!pass->two_pass) {
+		return;
+	}
+	rect_union_add(&pass->updated_region, box);
+}
+
+static void WLR_render_vulkan_pass_c_render_pass_add_rect(struct wlr_render_pass *wlr_pass,
+		const struct wlr_render_rect_options *options) {
+	struct wlr_vk_render_pass *pass = WLR_render_vulkan_pass_c_get_render_pass(wlr_pass);
+	VkCommandBuffer cb = pass->command_buffer->vk;
+
+	// Input color values are given in sRGB space, shader expects
+	// them in linear space. The shader does all computation in linear
+	// space and expects in inputs in linear space since it outputs
+	// colors in linear space as well (and vulkan then automatically
+	// does the conversion for out sRGB render targets).
+	float linear_color[] = {
+		WLR_render_vulkan_pass_c_color_to_linear_premult(options->color.r, options->color.a),
+		WLR_render_vulkan_pass_c_color_to_linear_premult(options->color.g, options->color.a),
+		WLR_render_vulkan_pass_c_color_to_linear_premult(options->color.b, options->color.a),
+		options->color.a, // no conversion for alpha
+	};
+
+	struct wlr_box box;
+	wlr_render_rect_options_get_box(options, pass->render_buffer->wlr_buffer, &box);
+
+	pixman_region32_t clip;
+	if (options->clip) {
+		pixman_region32_init(&clip);
+		pixman_region32_intersect_rect(&clip, options->clip,
+			box.x, box.y, box.width, box.height);
+	} else {
+		pixman_region32_init_rect(&clip,
+			box.x, box.y, box.width, box.height);
+	}
+
+	int clip_rects_len;
+	const pixman_box32_t *clip_rects = pixman_region32_rectangles(&clip, &clip_rects_len);
+	if (clip_rects_len == 0) {
+		pixman_region32_fini(&clip);
+		return;
+	}
+
+	switch (options->blend_mode) {
+	case WLR_RENDER_BLEND_MODE_PREMULTIPLIED:;
+		float proj[9], matrix[9];
+		wlr_matrix_identity(proj);
+		wlr_matrix_project_box(matrix, &box, WL_OUTPUT_TRANSFORM_NORMAL, proj);
+		wlr_matrix_multiply(matrix, pass->projection, matrix);
+
+		struct wlr_vk_pipeline *pipe = setup_get_or_create_pipeline(
+			pass->render_setup,
+			&(struct wlr_vk_pipeline_key) {
+				.source = WLR_VK_SHADER_SOURCE_SINGLE_COLOR,
+				.layout = {0},
+			});
+		if (!pipe) {
+			pass->failed = true;
+			break;
+		}
+
+		const VkDeviceSize instance_size = 4 * sizeof(float);
+		struct wlr_vk_buffer_span span = vulkan_get_stage_span(pass->renderer,
+			clip_rects_len * instance_size, 16);
+		if (!span.buffer) {
+			pass->failed = true;
+			break;
+		}
+		float *instance_data = (float *)((char *)span.buffer->cpu_mapping + span.offset);
+		for (int i = 0; i < clip_rects_len; i++) {
+			const pixman_box32_t *rect = &clip_rects[i];
+			WLR_render_vulkan_pass_c_render_pass_mark_box_updated(pass, rect);
+			instance_data[i * 4 + 0] = (float)(rect->x1 - box.x) / box.width;
+			instance_data[i * 4 + 1] = (float)(rect->y1 - box.y) / box.height;
+			instance_data[i * 4 + 2] = (float)(rect->x2 - rect->x1) / box.width;
+			instance_data[i * 4 + 3] = (float)(rect->y2 - rect->y1) / box.height;
+		}
+
+		struct wlr_vk_vert_pcr_data vert_pcr_data = {
+			.uv_off = { 0, 0 },
+			.uv_size = { 1, 1 },
+		};
+		WLR_render_vulkan_pass_c_pack_proj_matrix(matrix, vert_pcr_data.proj_packed);
+
+		WLR_render_vulkan_pass_c_bind_pipeline(pass, pipe->vk);
+		vkCmdPushConstants(cb, pipe->layout->vk,
+			VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(vert_pcr_data), &vert_pcr_data);
+		vkCmdPushConstants(cb, pipe->layout->vk,
+			VK_SHADER_STAGE_FRAGMENT_BIT, sizeof(vert_pcr_data), sizeof(float) * 4,
+			linear_color);
+
+		VkDeviceSize vb_offset = span.offset;
+		vkCmdBindVertexBuffers(cb, 0, 1, &span.buffer->buffer, &vb_offset);
+		vkCmdDraw(cb, 4, clip_rects_len, 0, 0);
+		break;
+	case WLR_RENDER_BLEND_MODE_NONE:;
+		VkClearAttachment clear_att = {
+			.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+			.colorAttachment = 0,
+			.clearValue.color.float32 = {
+				linear_color[0],
+				linear_color[1],
+				linear_color[2],
+				linear_color[3],
+			},
+		};
+		VkClearRect clear_rect = {
+			.layerCount = 1,
+		};
+		for (int i = 0; i < clip_rects_len; i++) {
+			const pixman_box32_t *rect = &clip_rects[i];
+			WLR_render_vulkan_pass_c_render_pass_mark_box_updated(pass, rect);
+			WLR_render_vulkan_pass_c_convert_pixman_box_to_vk_rect(rect, &clear_rect.rect);
+			vkCmdClearAttachments(cb, 1, &clear_att, 1, &clear_rect);
+		}
+		break;
+	}
+
+	pixman_region32_fini(&clip);
+}
+
+static void WLR_render_vulkan_pass_c_render_pass_add_texture(struct wlr_render_pass *wlr_pass,
+		const struct wlr_render_texture_options *options) {
+	struct wlr_vk_render_pass *pass = WLR_render_vulkan_pass_c_get_render_pass(wlr_pass);
+	struct wlr_vk_renderer *renderer = pass->renderer;
+	VkCommandBuffer cb = pass->command_buffer->vk;
+
+	struct wlr_vk_texture *texture = vulkan_get_texture(options->texture);
+	assert(texture->renderer == renderer);
+
+	if (texture->dmabuf_imported && !texture->owned) {
+		// Store this texture in the list of textures that need to be
+		// acquired before rendering and released after rendering.
+		// We don't do it here immediately since barriers inside
+		// a renderpass are suboptimal (would require additional renderpass
+		// dependency and potentially multiple barriers) and it's
+		// better to issue one barrier for all used textures anyways.
+		texture->owned = true;
+		assert(texture->foreign_link.prev == NULL);
+		assert(texture->foreign_link.next == NULL);
+		wl_list_insert(&renderer->foreign_textures, &texture->foreign_link);
+	}
+
+	struct wlr_fbox src_box;
+	wlr_render_texture_options_get_src_box(options, &src_box);
+	struct wlr_box dst_box;
+	wlr_render_texture_options_get_dst_box(options, &dst_box);
+	float alpha = wlr_render_texture_options_get_alpha(options);
+
+	float proj[9], matrix[9];
+	wlr_matrix_identity(proj);
+	wlr_matrix_project_box(matrix, &dst_box, options->transform, proj);
+	wlr_matrix_multiply(matrix, pass->projection, matrix);
+
+	pixman_region32_t clip;
+	if (options->clip) {
+		pixman_region32_init(&clip);
+		pixman_region32_intersect_rect(&clip, options->clip,
+			dst_box.x, dst_box.y, dst_box.width, dst_box.height);
+	} else {
+		pixman_region32_init_rect(&clip,
+			dst_box.x, dst_box.y, dst_box.width, dst_box.height);
+	}
+	int clip_rects_len;
+	const pixman_box32_t *clip_rects = pixman_region32_rectangles(&clip, &clip_rects_len);
+	if (clip_rects_len == 0) {
+		pixman_region32_fini(&clip);
+		return;
+	}
+
+	const VkDeviceSize instance_size = 4 * sizeof(float);
+	struct wlr_vk_buffer_span span = vulkan_get_stage_span(renderer,
+		clip_rects_len * instance_size, 16);
+	if (!span.buffer) {
+		pixman_region32_fini(&clip);
+		pass->failed = true;
+		return;
+	}
+
+	struct wlr_vk_vert_pcr_data vert_pcr_data = {
+		.uv_off = {
+			src_box.x / options->texture->width,
+			src_box.y / options->texture->height,
+		},
+		.uv_size = {
+			src_box.width / options->texture->width,
+			src_box.height / options->texture->height,
+		},
+	};
+	WLR_render_vulkan_pass_c_pack_proj_matrix(matrix, vert_pcr_data.proj_packed);
+
+	enum wlr_color_transfer_function tf = options->transfer_function;
+	if (tf == 0) {
+		tf = WLR_COLOR_TRANSFER_FUNCTION_GAMMA22;
+	}
+
+	bool srgb_image_view = false;
+	enum wlr_vk_texture_transform tex_transform = 0;
+	switch (tf) {
+	case WLR_COLOR_TRANSFER_FUNCTION_SRGB:
+		if (texture->using_mutable_srgb) {
+			tex_transform = WLR_VK_TEXTURE_TRANSFORM_IDENTITY;
+			srgb_image_view = true;
+		} else {
+			tex_transform = WLR_VK_TEXTURE_TRANSFORM_SRGB;
+		}
+		break;
+	case WLR_COLOR_TRANSFER_FUNCTION_EXT_LINEAR:
+		tex_transform = WLR_VK_TEXTURE_TRANSFORM_IDENTITY;
+		break;
+	case WLR_COLOR_TRANSFER_FUNCTION_ST2084_PQ:
+		tex_transform = WLR_VK_TEXTURE_TRANSFORM_ST2084_PQ;
+		break;
+	case WLR_COLOR_TRANSFER_FUNCTION_GAMMA22:
+		tex_transform = WLR_VK_TEXTURE_TRANSFORM_GAMMA22;
+		break;
+	case WLR_COLOR_TRANSFER_FUNCTION_BT1886:
+		tex_transform = WLR_VK_TEXTURE_TRANSFORM_BT1886;
+		break;
+	}
+
+	enum wlr_color_encoding color_encoding = options->color_encoding;
+	bool is_ycbcr = vulkan_format_is_ycbcr(texture->format);
+	if (is_ycbcr && color_encoding == WLR_COLOR_ENCODING_NONE) {
+		color_encoding = WLR_COLOR_ENCODING_BT601;
+	}
+
+	enum wlr_color_range color_range = options->color_range;
+	if (is_ycbcr && color_range == WLR_COLOR_RANGE_NONE) {
+		color_range = WLR_COLOR_RANGE_LIMITED;
+	}
+
+	struct wlr_vk_pipeline *pipe = setup_get_or_create_pipeline(
+		pass->render_setup,
+		&(struct wlr_vk_pipeline_key) {
+			.source = WLR_VK_SHADER_SOURCE_TEXTURE,
+			.layout = {
+				.ycbcr = {
+					.format = is_ycbcr ? texture->format : NULL,
+					.encoding = color_encoding,
+					.range = color_range,
+				},
+				.filter_mode = options->filter_mode,
+			},
+			.texture_transform = tex_transform,
+			.blend_mode = !texture->has_alpha && alpha == 1.0 ?
+				WLR_RENDER_BLEND_MODE_NONE : options->blend_mode,
+		});
+	if (!pipe) {
+		pixman_region32_fini(&clip);
+		pass->failed = true;
+		return;
+	}
+
+	struct wlr_vk_texture_view *view =
+		vulkan_texture_get_or_create_view(texture, pipe->layout, srgb_image_view);
+	if (!view) {
+		pixman_region32_fini(&clip);
+		pass->failed = true;
+		return;
+	}
+
+	float color_matrix[9];
+	if (options->primaries != NULL) {
+		struct wlr_color_primaries srgb;
+		wlr_color_primaries_from_named(&srgb, WLR_COLOR_NAMED_PRIMARIES_SRGB);
+
+		wlr_color_primaries_transform_absolute_colorimetric(options->primaries,
+			&srgb, color_matrix);
+	} else {
+		wlr_matrix_identity(color_matrix);
+	}
+
+	float luminance_multiplier = 1;
+	if (options->luminance_multiplier != NULL) {
+		luminance_multiplier = *options->luminance_multiplier;
+	}
+
+	struct wlr_vk_frag_texture_pcr_data frag_pcr_data = {
+		.alpha = alpha,
+		.luminance_multiplier = luminance_multiplier,
+	};
+	WLR_render_vulkan_pass_c_encode_color_matrix(color_matrix, frag_pcr_data.matrix);
+
+	WLR_render_vulkan_pass_c_bind_pipeline(pass, pipe->vk);
+
+	vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS,
+		pipe->layout->vk, 0, 1, &view->ds, 0, NULL);
+
+	vkCmdPushConstants(cb, pipe->layout->vk,
+		VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(vert_pcr_data), &vert_pcr_data);
+	vkCmdPushConstants(cb, pipe->layout->vk,
+		VK_SHADER_STAGE_FRAGMENT_BIT, sizeof(vert_pcr_data),
+		sizeof(frag_pcr_data), &frag_pcr_data);
+
+	float *instance_data = (float *)((char *)span.buffer->cpu_mapping + span.offset);
+	for (int i = 0; i < clip_rects_len; i++) {
+		const pixman_box32_t *rect = &clip_rects[i];
+		WLR_render_vulkan_pass_c_render_pass_mark_box_updated(pass, rect);
+
+		struct wlr_fbox norm = {
+			.x = (double)(rect->x1 - dst_box.x) / dst_box.width,
+			.y = (double)(rect->y1 - dst_box.y) / dst_box.height,
+			.width = (double)(rect->x2 - rect->x1) / dst_box.width,
+			.height = (double)(rect->y2 - rect->y1) / dst_box.height,
+		};
+
+		if (options->transform != WL_OUTPUT_TRANSFORM_NORMAL) {
+			wlr_fbox_transform(&norm, &norm, options->transform, 1.0, 1.0);
+		}
+
+		instance_data[i * 4 + 0] = (float)norm.x;
+		instance_data[i * 4 + 1] = (float)norm.y;
+		instance_data[i * 4 + 2] = (float)norm.width;
+		instance_data[i * 4 + 3] = (float)norm.height;
+	}
+	pixman_region32_fini(&clip);
+
+	VkDeviceSize vb_offset = span.offset;
+	vkCmdBindVertexBuffers(cb, 0, 1, &span.buffer->buffer, &vb_offset);
+	vkCmdDraw(cb, 4, clip_rects_len, 0, 0);
+
+	texture->last_used_cb = pass->command_buffer;
+
+	if (texture->dmabuf_imported || (options != NULL && options->wait_timeline != NULL)) {
+		struct wlr_vk_render_pass_texture *pass_texture =
+			wl_array_add(&pass->textures, sizeof(*pass_texture));
+		if (pass_texture == NULL) {
+			pass->failed = true;
+			return;
+		}
+
+		struct wlr_drm_syncobj_timeline *wait_timeline = NULL;
+		uint64_t wait_point = 0;
+		if (options != NULL && options->wait_timeline != NULL) {
+			wait_timeline = wlr_drm_syncobj_timeline_ref(options->wait_timeline);
+			wait_point = options->wait_point;
+		}
+
+		*pass_texture = (struct wlr_vk_render_pass_texture){
+			.texture = texture,
+			.wait_timeline = wait_timeline,
+			.wait_point = wait_point,
+		};
+	}
+}
+
+static const struct wlr_render_pass_impl WLR_render_vulkan_pass_c_render_pass_impl = {
+	.submit = WLR_render_vulkan_pass_c_render_pass_submit,
+	.add_rect = WLR_render_vulkan_pass_c_render_pass_add_rect,
+	.add_texture = WLR_render_vulkan_pass_c_render_pass_add_texture,
+};
+
+
+void vk_color_transform_destroy(struct wlr_addon *addon) {
+	struct wlr_vk_renderer *renderer = (struct wlr_vk_renderer *)addon->owner;
+	struct wlr_vk_color_transform *transform = wl_container_of(addon, transform, addon);
+
+	VkDevice dev = renderer->dev->dev;
+	if (transform->lut_3d.image) {
+		vkDestroyImage(dev, transform->lut_3d.image, NULL);
+		vkDestroyImageView(dev, transform->lut_3d.image_view, NULL);
+		vkFreeMemory(dev, transform->lut_3d.memory, NULL);
+		vulkan_free_ds(renderer, transform->lut_3d.ds_pool, transform->lut_3d.ds);
+	}
+
+	wl_list_remove(&transform->link);
+	wlr_addon_finish(&transform->addon);
+	free(transform);
+}
+
+static bool WLR_render_vulkan_pass_c_create_3d_lut_image(struct wlr_vk_renderer *renderer,
+		struct wlr_color_transform *tr, size_t dim_len,
+		VkImage *image, VkImageView *image_view,
+		VkDeviceMemory *memory, VkDescriptorSet *ds,
+		struct wlr_vk_descriptor_pool **ds_pool) {
+	VkDevice dev = renderer->dev->dev;
+	VkResult res;
+
+	*image = VK_NULL_HANDLE;
+	*memory = VK_NULL_HANDLE;
+	*image_view = VK_NULL_HANDLE;
+	*ds = VK_NULL_HANDLE;
+	*ds_pool = NULL;
+
+	// R32G32B32 is not a required Vulkan format
+	// TODO: use it when available
+	VkFormat format = VK_FORMAT_R32G32B32A32_SFLOAT;
+
+	VkImageCreateInfo img_info = {
+		.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+		.imageType = VK_IMAGE_TYPE_3D,
+		.format = format,
+		.mipLevels = 1,
+		.arrayLayers = 1,
+		.samples = VK_SAMPLE_COUNT_1_BIT,
+		.sharingMode = VK_SHARING_MODE_EXCLUSIVE,
+		.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+		.extent = (VkExtent3D) { dim_len, dim_len, dim_len },
+		.tiling = VK_IMAGE_TILING_OPTIMAL,
+		.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+	};
+	res = vkCreateImage(dev, &img_info, NULL, image);
+	if (res != VK_SUCCESS) {
+		wlr_vk_error("vkCreateImage failed", res);
+		return false;
+	}
+
+	VkMemoryRequirements mem_reqs = {0};
+	vkGetImageMemoryRequirements(dev, *image, &mem_reqs);
+
+	int mem_type_index = vulkan_find_mem_type(renderer->dev,
+		VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, mem_reqs.memoryTypeBits);
+	if (mem_type_index == -1) {
+		wlr_log(WLR_ERROR, "Failed to find suitable memory type");
+		goto fail_image;
+	}
+
+	VkMemoryAllocateInfo mem_info = {
+		.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
+		.allocationSize = mem_reqs.size,
+		.memoryTypeIndex = mem_type_index,
+	};
+	res = vkAllocateMemory(dev, &mem_info, NULL, memory);
+	if (res != VK_SUCCESS) {
+		wlr_vk_error("vkAllocateMemory failed", res);
+		goto fail_image;
+	}
+
+	res = vkBindImageMemory(dev, *image, *memory, 0);
+	if (res != VK_SUCCESS) {
+		wlr_vk_error("vkBindMemory failed", res);
+		goto fail_memory;
+	}
+
+	VkImageViewCreateInfo view_info = {
+		.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+		.viewType = VK_IMAGE_VIEW_TYPE_3D,
+		.format = format,
+		.components.r = VK_COMPONENT_SWIZZLE_IDENTITY,
+		.components.g = VK_COMPONENT_SWIZZLE_IDENTITY,
+		.components.b = VK_COMPONENT_SWIZZLE_IDENTITY,
+		.components.a = VK_COMPONENT_SWIZZLE_IDENTITY,
+		.subresourceRange = (VkImageSubresourceRange) {
+			.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+			.baseMipLevel = 0,
+			.levelCount = 1,
+			.baseArrayLayer = 0,
+			.layerCount = 1,
+		},
+		.image = *image,
+	};
+	res = vkCreateImageView(dev, &view_info, NULL, image_view);
+	if (res != VK_SUCCESS) {
+		wlr_vk_error("vkCreateImageView failed", res);
+		goto fail_image;
+	}
+
+	size_t bytes_per_block = 4 * sizeof(float);
+	size_t size = dim_len * dim_len * dim_len * bytes_per_block;
+	struct wlr_vk_buffer_span span = vulkan_get_stage_span(renderer,
+		size, bytes_per_block);
+	if (!span.buffer || span.size != size) {
+		wlr_log(WLR_ERROR, "Failed to retrieve staging buffer");
+		goto fail_imageview;
+	}
+
+	float sample_range = 1.0f / (dim_len - 1);
+	char *map = (char *)span.buffer->cpu_mapping + span.offset;
+	float *dst = (float *)map;
+	for (size_t b_index = 0; b_index < dim_len; b_index++) {
+		for (size_t g_index = 0; g_index < dim_len; g_index++) {
+			for (size_t r_index = 0; r_index < dim_len; r_index++) {
+				size_t sample_index = r_index + dim_len * g_index + dim_len * dim_len * b_index;
+				size_t dst_offset = 4 * sample_index;
+
+				float rgb_in[3] = {
+					r_index * sample_range,
+					g_index * sample_range,
+					b_index * sample_range,
+				};
+				float rgb_out[3];
+				wlr_color_transform_eval(tr, rgb_out, rgb_in);
+
+				dst[dst_offset] = rgb_out[0];
+				dst[dst_offset + 1] = rgb_out[1];
+				dst[dst_offset + 2] = rgb_out[2];
+				dst[dst_offset + 3] = 1.0;
+			}
+		}
+	}
+
+	VkCommandBuffer cb = vulkan_record_stage_cb(renderer);
+	vulkan_change_layout(cb, *image,
+		VK_IMAGE_LAYOUT_UNDEFINED, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, 0,
+		VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_TRANSFER_BIT,
+		VK_ACCESS_TRANSFER_WRITE_BIT);
+	VkBufferImageCopy copy = {
+		.bufferOffset = span.offset,
+		.imageExtent.width = dim_len,
+		.imageExtent.height = dim_len,
+		.imageExtent.depth = dim_len,
+		.imageSubresource.layerCount = 1,
+		.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+	};
+	vkCmdCopyBufferToImage(cb, span.buffer->buffer, *image,
+		VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
+	vulkan_change_layout(cb, *image,
+		VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_TRANSFER_BIT,
+		VK_ACCESS_TRANSFER_WRITE_BIT,
+		VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+		VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT, VK_ACCESS_SHADER_READ_BIT);
+
+	*ds_pool = vulkan_alloc_texture_ds(renderer,
+		renderer->output_ds_lut3d_layout, ds);
+	if (!*ds_pool) {
+		wlr_log(WLR_ERROR, "Failed to allocate descriptor");
+		goto fail_imageview;
+	}
+
+	VkDescriptorImageInfo ds_img_info = {
+		.imageView = *image_view,
+		.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+	};
+	VkWriteDescriptorSet ds_write = {
+		.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+		.descriptorCount = 1,
+		.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+		.dstSet = *ds,
+		.pImageInfo = &ds_img_info,
+	};
+	vkUpdateDescriptorSets(dev, 1, &ds_write, 0, NULL);
+
+	return true;
+
+fail_imageview:
+	vkDestroyImageView(dev, *image_view, NULL);
+fail_memory:
+	vkFreeMemory(dev, *memory, NULL);
+fail_image:
+	vkDestroyImage(dev, *image, NULL);
+	return false;
+}
+
+static struct wlr_vk_color_transform *WLR_render_vulkan_pass_c_vk_color_transform_create(
+		struct wlr_vk_renderer *renderer, struct wlr_color_transform *transform) {
+	struct wlr_vk_color_transform *vk_transform =
+		calloc(1, sizeof(*vk_transform));
+	if (!vk_transform) {
+		return NULL;
+	}
+
+	bool need_lut = !WLR_render_vulkan_pass_c_unwrap_color_transform(transform, vk_transform->color_matrix,
+		&vk_transform->inverse_eotf);
+
+	if (need_lut) {
+		vk_transform->lut_3d.dim = 33;
+		if (!WLR_render_vulkan_pass_c_create_3d_lut_image(renderer, transform,
+				vk_transform->lut_3d.dim,
+				&vk_transform->lut_3d.image,
+				&vk_transform->lut_3d.image_view,
+				&vk_transform->lut_3d.memory,
+				&vk_transform->lut_3d.ds,
+				&vk_transform->lut_3d.ds_pool)) {
+			free(vk_transform);
+			return NULL;
+		}
+	}
+
+	wlr_addon_init(&vk_transform->addon, &transform->addons,
+		renderer, &WLR_render_vulkan_pass_c_vk_color_transform_impl);
+	wl_list_insert(&renderer->color_transforms, &vk_transform->link);
+
+	return vk_transform;
+}
+
+
+static const struct wlr_addon_interface WLR_render_vulkan_pass_c_vk_color_transform_impl = {
+	"vk_color_transform",
+	.destroy = vk_color_transform_destroy,
+};
+
+struct wlr_vk_render_pass *vulkan_begin_render_pass(struct wlr_vk_renderer *renderer,
+		struct wlr_vk_render_buffer *buffer, const struct wlr_buffer_pass_options *options) {
+	uint32_t inv_eotf;
+	if (options != NULL && options->color_transform != NULL) {
+		if (options->color_transform->type == WLR_COLOR_TRANSFORM_INVERSE_EOTF) {
+			struct wlr_color_transform_inverse_eotf *tr =
+				wlr_color_transform_inverse_eotf_from_base(options->color_transform);
+			inv_eotf = tr->tf;
+		} else {
+			// Color transform is not an inverse EOTF
+			inv_eotf = 0;
+		}
+	} else {
+		// This is the default when unspecified
+		inv_eotf = WLR_COLOR_TRANSFER_FUNCTION_GAMMA22;
+	}
+
+	bool using_linear_pathway = inv_eotf == WLR_COLOR_TRANSFER_FUNCTION_EXT_LINEAR;
+	bool using_srgb_pathway = inv_eotf == WLR_COLOR_TRANSFER_FUNCTION_SRGB &&
+		buffer->srgb.out.framebuffer != VK_NULL_HANDLE;
+	bool using_two_pass_pathway = !using_linear_pathway && !using_srgb_pathway;
+
+	if (using_linear_pathway && !buffer->linear.out.image_view) {
+		struct wlr_dmabuf_attributes attribs;
+		wlr_buffer_get_dmabuf(buffer->wlr_buffer, &attribs);
+		if (!vulkan_setup_one_pass_framebuffer(buffer, &attribs, false)) {
+			wlr_log(WLR_ERROR, "Failed to set up blend image");
+			return NULL;
+		}
+	}
+
+	if (using_two_pass_pathway) {
+		if (options != NULL && options->color_transform != NULL &&
+				!WLR_render_vulkan_pass_c_get_color_transform(options->color_transform, renderer)) {
+			/* Try to create a new color transform */
+			if (!WLR_render_vulkan_pass_c_vk_color_transform_create(renderer, options->color_transform)) {
+				wlr_log(WLR_ERROR, "Failed to create color transform");
+				return NULL;
+			}
+		}
+
+		if (!buffer->two_pass.out.image_view) {
+			struct wlr_dmabuf_attributes attribs;
+			wlr_buffer_get_dmabuf(buffer->wlr_buffer, &attribs);
+			if (!vulkan_setup_two_pass_framebuffer(buffer, &attribs)) {
+				wlr_log(WLR_ERROR, "Failed to set up blend image");
+				return NULL;
+			}
+		}
+	}
+
+	struct wlr_vk_render_format_setup *render_setup;
+	struct wlr_vk_render_buffer_out *buffer_out;
+	if (using_two_pass_pathway) {
+		render_setup = buffer->two_pass.render_setup;
+		buffer_out = &buffer->two_pass.out;
+	} else if (using_srgb_pathway) {
+		render_setup = buffer->srgb.render_setup;
+		buffer_out = &buffer->srgb.out;
+	} else if (using_linear_pathway) {
+		render_setup = buffer->linear.render_setup;
+		buffer_out = &buffer->linear.out;
+	} else {
+		abort(); // unreachable
+	}
+
+	struct wlr_vk_render_pass *pass = calloc(1, sizeof(*pass));
+	if (pass == NULL) {
+		return NULL;
+	}
+
+	wlr_render_pass_init(&pass->base, &WLR_render_vulkan_pass_c_render_pass_impl);
+	pass->renderer = renderer;
+	pass->two_pass = using_two_pass_pathway;
+	if (options != NULL && options->color_transform != NULL) {
+		pass->color_transform = wlr_color_transform_ref(options->color_transform);
+	}
+	if (options != NULL && options->signal_timeline != NULL) {
+		pass->signal_timeline = wlr_drm_syncobj_timeline_ref(options->signal_timeline);
+		pass->signal_point = options->signal_point;
+	}
+
+	rect_union_init(&pass->updated_region);
+
+	struct wlr_vk_command_buffer *cb = vulkan_acquire_command_buffer(renderer);
+	if (cb == NULL) {
+		WLR_render_vulkan_pass_c_render_pass_destroy(pass);
+		return NULL;
+	}
+
+	VkCommandBufferBeginInfo begin_info = {
+		.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+	};
+	VkResult res = vkBeginCommandBuffer(cb->vk, &begin_info);
+	if (res != VK_SUCCESS) {
+		wlr_vk_error("vkBeginCommandBuffer", res);
+		vulkan_reset_command_buffer(cb);
+		WLR_render_vulkan_pass_c_render_pass_destroy(pass);
+		return NULL;
+	}
+
+	if (!renderer->dummy3d_image_transitioned) {
+		renderer->dummy3d_image_transitioned = true;
+		vulkan_change_layout(cb->vk, renderer->dummy3d_image,
+			VK_IMAGE_LAYOUT_UNDEFINED, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+			0, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+			VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT, VK_ACCESS_SHADER_READ_BIT);
+	}
+
+	struct wlr_vk_render_timer *timer = NULL;
+	if (options != NULL && options->timer != NULL) {
+		timer = wl_container_of(options->timer, timer, base);
+		vkCmdResetQueryPool(cb->vk, timer->query_pool, 0, 2);
+		vkCmdWriteTimestamp(cb->vk, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+			timer->query_pool, 0);
+	}
+
+	int width = buffer->wlr_buffer->width;
+	int height = buffer->wlr_buffer->height;
+	VkRect2D rect = { .extent = { width, height } };
+
+	bool blend_first_use = pass->two_pass && !buffer->two_pass.blend_transitioned;
+	VkClearValue clear_value = {0};
+	VkRenderPassBeginInfo rp_info = {
+		.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
+		.renderArea = rect,
+		.clearValueCount = blend_first_use ? 1 : 0,
+		.pClearValues = blend_first_use ? &clear_value : NULL,
+		.renderPass = blend_first_use ?
+			render_setup->render_pass_clear : render_setup->render_pass,
+		.framebuffer = buffer_out->framebuffer,
+	};
+	vkCmdBeginRenderPass(cb->vk, &rp_info, VK_SUBPASS_CONTENTS_INLINE);
+
+	vkCmdSetViewport(cb->vk, 0, 1, &(VkViewport){
+		.width = width,
+		.height = height,
+		.maxDepth = 1,
+	});
+	vkCmdSetScissor(cb->vk, 0, 1, &rect);
+
+	// matrix_projection() assumes a GL coordinate system so we need
+	// to pass WL_OUTPUT_TRANSFORM_FLIPPED_180 to adjust it for vulkan.
+	matrix_projection(pass->projection, width, height, WL_OUTPUT_TRANSFORM_FLIPPED_180);
+
+	wlr_buffer_lock(buffer->wlr_buffer);
+	pass->render_buffer = buffer;
+	pass->render_buffer_out = buffer_out;
+	pass->render_setup = render_setup;
+	pass->command_buffer = cb;
+	pass->timer = timer;
+	return pass;
+}
+
+
+#endif /* WLR_HAS_VULKAN_RENDERER */
+#if WLR_HAS_VULKAN_RENDERER
+/* ===== source: render/vulkan/pixel_format.c ===== */
+#include <drm_fourcc.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <vulkan/vulkan.h>
+#include <xf86drm.h>
+
+static const struct wlr_vk_format WLR_render_vulkan_pixel_format_c_formats[] = {
+	// Vulkan non-packed 8-bits-per-channel formats have an inverted channel
+	// order compared to the DRM formats, because DRM format channel order
+	// is little-endian while Vulkan format channel order is in memory byte
+	// order.
+	{
+		.drm = DRM_FORMAT_R8,
+		.vk = VK_FORMAT_R8_UNORM,
+		.vk_srgb = VK_FORMAT_R8_SRGB,
+	},
+	{
+		.drm = DRM_FORMAT_R16F,
+		.vk = VK_FORMAT_R16_SFLOAT,
+	},
+	{
+		.drm = DRM_FORMAT_R32F,
+		.vk = VK_FORMAT_R32_SFLOAT,
+	},
+	{
+		.drm = DRM_FORMAT_GR88,
+		.vk = VK_FORMAT_R8G8_UNORM,
+		.vk_srgb = VK_FORMAT_R8G8_SRGB,
+	},
+	{
+		.drm = DRM_FORMAT_GR1616F,
+		.vk = VK_FORMAT_R16G16_SFLOAT,
+	},
+	{
+		.drm = DRM_FORMAT_GR3232F,
+		.vk = VK_FORMAT_R32G32_SFLOAT,
+	},
+	{
+		.drm = DRM_FORMAT_RGB888,
+		.vk = VK_FORMAT_B8G8R8_UNORM,
+		.vk_srgb = VK_FORMAT_B8G8R8_SRGB,
+	},
+	{
+		.drm = DRM_FORMAT_BGR888,
+		.vk = VK_FORMAT_R8G8B8_UNORM,
+		.vk_srgb = VK_FORMAT_R8G8B8_SRGB,
+	},
+	{
+		.drm = DRM_FORMAT_XRGB8888,
+		.vk = VK_FORMAT_B8G8R8A8_UNORM,
+		.vk_srgb = VK_FORMAT_B8G8R8A8_SRGB,
+	},
+	{
+		.drm = DRM_FORMAT_XBGR8888,
+		.vk = VK_FORMAT_R8G8B8A8_UNORM,
+		.vk_srgb = VK_FORMAT_R8G8B8A8_SRGB,
+	},
+	// The Vulkan _SRGB formats correspond to unpremultiplied alpha, but
+	// the Wayland protocol specifies premultiplied alpha on electrical values
+	{
+		.drm = DRM_FORMAT_ARGB8888,
+		.vk = VK_FORMAT_B8G8R8A8_UNORM,
+	},
+	{
+		.drm = DRM_FORMAT_ABGR8888,
+		.vk = VK_FORMAT_R8G8B8A8_UNORM,
+	},
+	// Vulkan packed formats have the same channel order as DRM formats on
+	// little endian systems.
+#if WLR_LITTLE_ENDIAN
+	{
+		.drm = DRM_FORMAT_RGBA4444,
+		.vk = VK_FORMAT_R4G4B4A4_UNORM_PACK16,
+	},
+	{
+		.drm = DRM_FORMAT_RGBX4444,
+		.vk = VK_FORMAT_R4G4B4A4_UNORM_PACK16,
+	},
+	{
+		.drm = DRM_FORMAT_BGRA4444,
+		.vk = VK_FORMAT_B4G4R4A4_UNORM_PACK16,
+	},
+	{
+		.drm = DRM_FORMAT_BGRX4444,
+		.vk = VK_FORMAT_B4G4R4A4_UNORM_PACK16,
+	},
+	{
+		.drm = DRM_FORMAT_RGB565,
+		.vk = VK_FORMAT_R5G6B5_UNORM_PACK16,
+	},
+	{
+		.drm = DRM_FORMAT_BGR565,
+		.vk = VK_FORMAT_B5G6R5_UNORM_PACK16,
+	},
+	{
+		.drm = DRM_FORMAT_RGBA5551,
+		.vk = VK_FORMAT_R5G5B5A1_UNORM_PACK16,
+	},
+	{
+		.drm = DRM_FORMAT_RGBX5551,
+		.vk = VK_FORMAT_R5G5B5A1_UNORM_PACK16,
+	},
+	{
+		.drm = DRM_FORMAT_BGRA5551,
+		.vk = VK_FORMAT_B5G5R5A1_UNORM_PACK16,
+	},
+	{
+		.drm = DRM_FORMAT_BGRX5551,
+		.vk = VK_FORMAT_B5G5R5A1_UNORM_PACK16,
+	},
+	{
+		.drm = DRM_FORMAT_ARGB1555,
+		.vk = VK_FORMAT_A1R5G5B5_UNORM_PACK16,
+	},
+	{
+		.drm = DRM_FORMAT_XRGB1555,
+		.vk = VK_FORMAT_A1R5G5B5_UNORM_PACK16,
+	},
+	{
+		.drm = DRM_FORMAT_ARGB2101010,
+		.vk = VK_FORMAT_A2R10G10B10_UNORM_PACK32,
+	},
+	{
+		.drm = DRM_FORMAT_XRGB2101010,
+		.vk = VK_FORMAT_A2R10G10B10_UNORM_PACK32,
+	},
+	{
+		.drm = DRM_FORMAT_ABGR2101010,
+		.vk = VK_FORMAT_A2B10G10R10_UNORM_PACK32,
+	},
+	{
+		.drm = DRM_FORMAT_XBGR2101010,
+		.vk = VK_FORMAT_A2B10G10R10_UNORM_PACK32,
+	},
+#endif
+
+	// Vulkan 16-bits-per-channel formats have an inverted channel order
+	// compared to DRM formats, just like the 8-bits-per-channel ones.
+	// On little endian systems the memory representation of each channel
+	// matches the DRM formats'.
+#if WLR_LITTLE_ENDIAN
+	{
+		.drm = DRM_FORMAT_BGR161616,
+		.vk = VK_FORMAT_R16G16B16_UNORM,
+	},
+	{
+		.drm = DRM_FORMAT_BGR161616F,
+		.vk = VK_FORMAT_R16G16B16_SFLOAT,
+	},
+	{
+		.drm = DRM_FORMAT_ABGR16161616,
+		.vk = VK_FORMAT_R16G16B16A16_UNORM,
+	},
+	{
+		.drm = DRM_FORMAT_XBGR16161616,
+		.vk = VK_FORMAT_R16G16B16A16_UNORM,
+	},
+	{
+		.drm = DRM_FORMAT_ABGR16161616F,
+		.vk = VK_FORMAT_R16G16B16A16_SFLOAT,
+	},
+	{
+		.drm = DRM_FORMAT_XBGR16161616F,
+		.vk = VK_FORMAT_R16G16B16A16_SFLOAT,
+	},
+	{
+		.drm = DRM_FORMAT_BGR323232F,
+		.vk = VK_FORMAT_R32G32B32_SFLOAT,
+	},
+	{
+		.drm = DRM_FORMAT_ABGR32323232F,
+		.vk = VK_FORMAT_R32G32B32A32_SFLOAT,
+	},
+#endif
+
+	// YCbCr formats
+	// R -> V, G -> Y, B -> U
+	// 420 -> 2x2 subsampled, 422 -> 2x1 subsampled, 444 -> non-subsampled
+	{
+		.drm = DRM_FORMAT_UYVY,
+		.vk = VK_FORMAT_B8G8R8G8_422_UNORM,
+	},
+	{
+		.drm = DRM_FORMAT_YUYV,
+		.vk = VK_FORMAT_G8B8G8R8_422_UNORM,
+	},
+	{
+		.drm = DRM_FORMAT_NV12,
+		.vk = VK_FORMAT_G8_B8R8_2PLANE_420_UNORM,
+	},
+	{
+		.drm = DRM_FORMAT_NV16,
+		.vk = VK_FORMAT_G8_B8R8_2PLANE_422_UNORM,
+	},
+	{
+		.drm = DRM_FORMAT_YUV420,
+		.vk = VK_FORMAT_G8_B8_R8_3PLANE_420_UNORM,
+	},
+	{
+		.drm = DRM_FORMAT_YUV422,
+		.vk = VK_FORMAT_G8_B8_R8_3PLANE_422_UNORM,
+	},
+	{
+		.drm = DRM_FORMAT_YUV444,
+		.vk = VK_FORMAT_G8_B8_R8_3PLANE_444_UNORM,
+	},
+	// 3PACK16 formats split the memory in three 16-bit words, so they have an
+	// inverted channel order compared to DRM formats.
+#if WLR_LITTLE_ENDIAN
+	{
+		.drm = DRM_FORMAT_P010,
+		.vk = VK_FORMAT_G10X6_B10X6R10X6_2PLANE_420_UNORM_3PACK16,
+	},
+	{
+		.drm = DRM_FORMAT_P210,
+		.vk = VK_FORMAT_G10X6_B10X6R10X6_2PLANE_422_UNORM_3PACK16,
+	},
+	{
+		.drm = DRM_FORMAT_P012,
+		.vk = VK_FORMAT_G12X4_B12X4R12X4_2PLANE_420_UNORM_3PACK16,
+	},
+	{
+		.drm = DRM_FORMAT_P016,
+		.vk = VK_FORMAT_G16_B16R16_2PLANE_420_UNORM,
+	},
+	{
+		.drm = DRM_FORMAT_Q410,
+		.vk = VK_FORMAT_G10X6_B10X6_R10X6_3PLANE_444_UNORM_3PACK16,
+	},
+#endif
+	// TODO: add DRM_FORMAT_NV24/VK_FORMAT_G8_B8R8_2PLANE_444_UNORM (requires
+	// Vulkan 1.3 or VK_EXT_ycbcr_2plane_444_formats)
+};
+
+const struct wlr_vk_format *vulkan_get_format_list(size_t *len) {
+	*len = sizeof(WLR_render_vulkan_pixel_format_c_formats) / sizeof(WLR_render_vulkan_pixel_format_c_formats[0]);
+	return WLR_render_vulkan_pixel_format_c_formats;
+}
+
+const struct wlr_vk_format *vulkan_get_format_from_drm(uint32_t drm_format) {
+	for (unsigned i = 0; i < sizeof(WLR_render_vulkan_pixel_format_c_formats) / sizeof(WLR_render_vulkan_pixel_format_c_formats[0]); ++i) {
+		if (WLR_render_vulkan_pixel_format_c_formats[i].drm == drm_format) {
+			return &WLR_render_vulkan_pixel_format_c_formats[i];
+		}
+	}
+	return NULL;
+}
+
+const VkImageUsageFlags vulkan_render_usage =
+	VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+const VkImageUsageFlags vulkan_shm_tex_usage =
+	VK_IMAGE_USAGE_SAMPLED_BIT |
+	VK_IMAGE_USAGE_TRANSFER_DST_BIT |
+	VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+const VkImageUsageFlags vulkan_dma_tex_usage =
+	VK_IMAGE_USAGE_SAMPLED_BIT |
+	VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+
+static const VkFormatFeatureFlags WLR_render_vulkan_pixel_format_c_render_features =
+	VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT |
+	VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT;
+static const VkFormatFeatureFlags WLR_render_vulkan_pixel_format_c_shm_tex_features =
+	VK_FORMAT_FEATURE_TRANSFER_SRC_BIT |
+	VK_FORMAT_FEATURE_TRANSFER_DST_BIT |
+	VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT |
+	// NOTE: we don't strictly require this, we could create a NEAREST
+	// sampler for formats that need it, in case this ever makes problems.
+	VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
+static const VkFormatFeatureFlags WLR_render_vulkan_pixel_format_c_dma_tex_features =
+	VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT |
+	// NOTE: we don't strictly require this, we could create a NEAREST
+	// sampler for formats that need it, in case this ever makes problems.
+	VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
+static const VkFormatFeatureFlags WLR_render_vulkan_pixel_format_c_ycbcr_tex_features =
+	VK_FORMAT_FEATURE_SAMPLED_IMAGE_YCBCR_CONVERSION_LINEAR_FILTER_BIT |
+	VK_FORMAT_FEATURE_MIDPOINT_CHROMA_SAMPLES_BIT;
+
+// vk_format_variant should be set to 0=VK_FORMAT_UNDEFINED when not used
+static bool WLR_render_vulkan_pixel_format_c_query_modifier_usage_support(struct wlr_vk_device *dev, VkFormat vk_format,
+		VkFormat vk_format_variant, VkImageUsageFlags usage,
+		const VkDrmFormatModifierPropertiesEXT *m,
+		struct wlr_vk_format_modifier_props *out, const char **errmsg) {
+	VkResult res;
+	*errmsg = NULL;
+
+	VkFormat view_formats[2] = {
+		vk_format,
+		vk_format_variant,
+	};
+	VkImageFormatListCreateInfoKHR listi = {
+		.sType = VK_STRUCTURE_TYPE_IMAGE_FORMAT_LIST_CREATE_INFO_KHR,
+		.pViewFormats = view_formats,
+		.viewFormatCount = vk_format_variant ? 2 : 1,
+	};
+	VkPhysicalDeviceImageDrmFormatModifierInfoEXT modi = {
+		.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_DRM_FORMAT_MODIFIER_INFO_EXT,
+		.drmFormatModifier = m->drmFormatModifier,
+		.sharingMode = VK_SHARING_MODE_EXCLUSIVE,
+		.pNext = &listi,
+	};
+	VkPhysicalDeviceExternalImageFormatInfo efmti = {
+		.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_IMAGE_FORMAT_INFO,
+		.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT,
+		.pNext = &modi,
+	};
+	VkPhysicalDeviceImageFormatInfo2 fmti = {
+		.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_FORMAT_INFO_2,
+		.type = VK_IMAGE_TYPE_2D,
+		.format = vk_format,
+		.usage = usage,
+		.flags = vk_format_variant ? VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT : 0,
+		.tiling = VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT,
+		.pNext = &efmti,
+	};
+
+	VkExternalImageFormatProperties efmtp = {
+		.sType = VK_STRUCTURE_TYPE_EXTERNAL_IMAGE_FORMAT_PROPERTIES,
+	};
+	VkImageFormatProperties2 ifmtp = {
+		.sType = VK_STRUCTURE_TYPE_IMAGE_FORMAT_PROPERTIES_2,
+		.pNext = &efmtp,
+	};
+	const VkExternalMemoryProperties *emp = &efmtp.externalMemoryProperties;
+
+	res = vkGetPhysicalDeviceImageFormatProperties2(dev->phdev, &fmti, &ifmtp);
+	if (res != VK_SUCCESS) {
+		if (res == VK_ERROR_FORMAT_NOT_SUPPORTED) {
+			*errmsg = "unsupported format";
+		} else {
+			wlr_vk_error("vkGetPhysicalDeviceImageFormatProperties2", res);
+			*errmsg = "failed to get format properties";
+		}
+		return false;
+	} else if (!(emp->externalMemoryFeatures & VK_EXTERNAL_MEMORY_FEATURE_IMPORTABLE_BIT)) {
+		*errmsg = "import not supported";
+		return false;
+	}
+
+	VkExtent3D me = ifmtp.imageFormatProperties.maxExtent;
+	*out = (struct wlr_vk_format_modifier_props){
+		.props = *m,
+		.max_extent.width = me.width,
+		.max_extent.height = me.height,
+	};
+	return true;
+}
+
+static bool WLR_render_vulkan_pixel_format_c_query_shm_support(struct wlr_vk_device *dev, VkFormat vk_format,
+		VkFormat vk_format_variant, VkImageFormatProperties *out,
+		const char **errmsg) {
+	VkResult res;
+	*errmsg = NULL;
+
+	VkFormat view_formats[2] = {
+		vk_format,
+		vk_format_variant,
+	};
+	VkImageFormatListCreateInfoKHR listi = {
+		.sType = VK_STRUCTURE_TYPE_IMAGE_FORMAT_LIST_CREATE_INFO_KHR,
+		.pViewFormats = view_formats,
+		.viewFormatCount = vk_format_variant ? 2 : 1,
+		.pNext = NULL,
+	};
+	VkPhysicalDeviceImageFormatInfo2 fmti = {
+		.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_FORMAT_INFO_2,
+		.type = VK_IMAGE_TYPE_2D,
+		.format = vk_format,
+		.tiling = VK_IMAGE_TILING_OPTIMAL,
+		.usage = vulkan_shm_tex_usage,
+		.flags = vk_format_variant ? VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT : 0,
+		.pNext = &listi,
+	};
+	VkImageFormatProperties2 ifmtp = {
+		.sType = VK_STRUCTURE_TYPE_IMAGE_FORMAT_PROPERTIES_2,
+	};
+
+	res = vkGetPhysicalDeviceImageFormatProperties2(dev->phdev, &fmti, &ifmtp);
+	if (res != VK_SUCCESS) {
+		if (res == VK_ERROR_FORMAT_NOT_SUPPORTED) {
+			*errmsg = "unsupported format";
+		} else {
+			wlr_vk_error("vkGetPhysicalDeviceImageFormatProperties2", res);
+			*errmsg = "failed to get format properties";
+		}
+		return false;
+	}
+
+	*out = ifmtp.imageFormatProperties;
+	return true;
+}
+
+static bool WLR_render_vulkan_pixel_format_c_query_modifier_support(struct wlr_vk_device *dev,
+		struct wlr_vk_format_props *props, size_t modifier_count) {
+	VkDrmFormatModifierPropertiesListEXT modp = {
+		.sType = VK_STRUCTURE_TYPE_DRM_FORMAT_MODIFIER_PROPERTIES_LIST_EXT,
+		.drmFormatModifierCount = modifier_count,
+	};
+	VkFormatProperties2 fmtp = {
+		.sType = VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_2,
+		.pNext = &modp,
+	};
+
+	modp.pDrmFormatModifierProperties =
+		calloc(modifier_count, sizeof(*modp.pDrmFormatModifierProperties));
+	if (!modp.pDrmFormatModifierProperties) {
+		wlr_log_errno(WLR_ERROR, "Allocation failed");
+		return false;
+	}
+
+	vkGetPhysicalDeviceFormatProperties2(dev->phdev, props->format.vk, &fmtp);
+
+	props->dmabuf.render_mods =
+		calloc(modp.drmFormatModifierCount, sizeof(*props->dmabuf.render_mods));
+	props->dmabuf.texture_mods =
+		calloc(modp.drmFormatModifierCount, sizeof(*props->dmabuf.texture_mods));
+	if (!props->dmabuf.render_mods || !props->dmabuf.texture_mods) {
+		wlr_log_errno(WLR_ERROR, "Allocation failed");
+		free(modp.pDrmFormatModifierProperties);
+		free(props->dmabuf.render_mods);
+		free(props->dmabuf.texture_mods);
+		props->dmabuf.render_mods = NULL;
+		props->dmabuf.texture_mods = NULL;
+		return false;
+	}
+
+	bool found = false;
+	for (uint32_t i = 0; i < modp.drmFormatModifierCount; ++i) {
+		VkDrmFormatModifierPropertiesEXT m = modp.pDrmFormatModifierProperties[i];
+		char render_status[256], texture_status[256];
+
+		// check that specific modifier for render usage
+		const char *errmsg = "unknown error";
+		if ((m.drmFormatModifierTilingFeatures & WLR_render_vulkan_pixel_format_c_render_features) == WLR_render_vulkan_pixel_format_c_render_features &&
+				!vulkan_format_is_ycbcr(&props->format)) {
+			struct wlr_vk_format_modifier_props p = {0};
+			bool supported = false;
+			if (WLR_render_vulkan_pixel_format_c_query_modifier_usage_support(dev, props->format.vk,
+					props->format.vk_srgb, vulkan_render_usage, &m, &p, &errmsg)) {
+				supported = true;
+				p.has_mutable_srgb = props->format.vk_srgb != 0;
+			}
+			if (!supported && props->format.vk_srgb) {
+				supported = WLR_render_vulkan_pixel_format_c_query_modifier_usage_support(dev, props->format.vk,
+					0, vulkan_render_usage, &m, &p, &errmsg);
+			}
+
+			if (supported) {
+				props->dmabuf.render_mods[props->dmabuf.render_mod_count++] = p;
+				wlr_drm_format_set_add(&dev->dmabuf_render_formats,
+					props->format.drm, m.drmFormatModifier);
+				found = true;
+			}
+		} else {
+			errmsg = "missing required features";
+		}
+		if (errmsg != NULL) {
+			snprintf(render_status, sizeof(render_status), "✗ render (%s)", errmsg);
+		} else {
+			snprintf(render_status, sizeof(render_status), "✓ render");
+		}
+
+		// check that specific modifier for texture usage
+		errmsg = "unknown error";
+		VkFormatFeatureFlags features = WLR_render_vulkan_pixel_format_c_dma_tex_features;
+		if (vulkan_format_is_ycbcr(&props->format)) {
+			features |= WLR_render_vulkan_pixel_format_c_ycbcr_tex_features;
+		}
+		if ((m.drmFormatModifierTilingFeatures & features) == features) {
+			struct wlr_vk_format_modifier_props p = {0};
+			bool supported = false;
+			if (WLR_render_vulkan_pixel_format_c_query_modifier_usage_support(dev, props->format.vk,
+					props->format.vk_srgb, vulkan_dma_tex_usage, &m, &p, &errmsg)) {
+				supported = true;
+				p.has_mutable_srgb = props->format.vk_srgb != 0;
+			}
+			if (!supported && props->format.vk_srgb) {
+				supported = WLR_render_vulkan_pixel_format_c_query_modifier_usage_support(dev, props->format.vk,
+					0, vulkan_dma_tex_usage, &m, &p, &errmsg);
+			}
+
+			if (supported) {
+				props->dmabuf.texture_mods[props->dmabuf.texture_mod_count++] = p;
+				wlr_drm_format_set_add(&dev->dmabuf_texture_formats,
+					props->format.drm, m.drmFormatModifier);
+				found = true;
+			}
+		} else {
+			errmsg = "missing required features";
+		}
+		if (errmsg != NULL) {
+			snprintf(texture_status, sizeof(texture_status), "✗ texture (%s)", errmsg);
+		} else {
+			snprintf(texture_status, sizeof(texture_status), "✓ texture");
+		}
+
+		char *modifier_name = drmGetFormatModifierName(m.drmFormatModifier);
+		wlr_log(WLR_DEBUG, "    DMA-BUF modifier %s "
+			"(0x%016"PRIX64", %"PRIu32" planes): %s  %s",
+			modifier_name ? modifier_name : "<unknown>", m.drmFormatModifier,
+			m.drmFormatModifierPlaneCount, texture_status, render_status);
+		free(modifier_name);
+	}
+
+	free(modp.pDrmFormatModifierProperties);
+	return found;
+}
+
+void vulkan_format_props_query(struct wlr_vk_device *dev,
+		const struct wlr_vk_format *format) {
+	if (vulkan_format_is_ycbcr(format) && !dev->sampler_ycbcr_conversion) {
+		return;
+	}
+
+	char *format_name = drmGetFormatName(format->drm);
+	wlr_log(WLR_DEBUG, "  %s (0x%08"PRIX32")",
+		format_name ? format_name : "<unknown>", format->drm);
+	free(format_name);
+
+	VkDrmFormatModifierPropertiesListEXT modp = {
+		.sType = VK_STRUCTURE_TYPE_DRM_FORMAT_MODIFIER_PROPERTIES_LIST_EXT,
+	};
+	VkFormatProperties2 fmtp = {
+		.sType = VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_2,
+		.pNext = &modp,
+	};
+
+	vkGetPhysicalDeviceFormatProperties2(dev->phdev, format->vk, &fmtp);
+
+	bool add_fmt_props = false;
+	struct wlr_vk_format_props props = {0};
+	props.format = *format;
+
+	const struct wlr_pixel_format_info *format_info = drm_get_pixel_format_info(format->drm);
+
+	// shm texture properties
+	char shm_texture_status[256];
+	const char *errmsg = "unknown error";
+	if ((fmtp.formatProperties.optimalTilingFeatures & WLR_render_vulkan_pixel_format_c_shm_tex_features) == WLR_render_vulkan_pixel_format_c_shm_tex_features &&
+			!vulkan_format_is_ycbcr(format) && format_info != NULL) {
+		VkImageFormatProperties ifmtp;
+		bool supported = false, has_mutable_srgb = false;
+		if (WLR_render_vulkan_pixel_format_c_query_shm_support(dev, format->vk, format->vk_srgb, &ifmtp, &errmsg)) {
+			supported = true;
+			has_mutable_srgb = format->vk_srgb != 0;
+		}
+		if (!supported && format->vk_srgb) {
+			supported = WLR_render_vulkan_pixel_format_c_query_shm_support(dev, format->vk, 0, &ifmtp, &errmsg);
+		}
+
+		if (supported) {
+			props.shm.max_extent.width = ifmtp.maxExtent.width;
+			props.shm.max_extent.height = ifmtp.maxExtent.height;
+			props.shm.features = fmtp.formatProperties.optimalTilingFeatures;
+			props.shm.has_mutable_srgb = has_mutable_srgb;
+
+			wlr_drm_format_set_add(&dev->shm_texture_formats,
+				format->drm, DRM_FORMAT_MOD_LINEAR);
+
+			add_fmt_props = true;
+		}
+	} else {
+		errmsg = "missing required features";
+	}
+
+	if (errmsg != NULL) {
+		snprintf(shm_texture_status, sizeof(shm_texture_status), "✗ texture (%s)", errmsg);
+	} else {
+		snprintf(shm_texture_status, sizeof(shm_texture_status), "✓ texture");
+	}
+	wlr_log(WLR_DEBUG, "    Shared memory: %s", shm_texture_status);
+
+	if (modp.drmFormatModifierCount > 0) {
+		add_fmt_props |= WLR_render_vulkan_pixel_format_c_query_modifier_support(dev, &props,
+			modp.drmFormatModifierCount);
+	}
+
+	if (add_fmt_props) {
+		dev->format_props[dev->format_prop_count] = props;
+		++dev->format_prop_count;
+	} else {
+		vulkan_format_props_finish(&props);
+	}
+}
+
+void vulkan_format_props_finish(struct wlr_vk_format_props *props) {
+	free(props->dmabuf.texture_mods);
+	free(props->dmabuf.render_mods);
+}
+
+const struct wlr_vk_format_modifier_props *vulkan_format_props_find_modifier(
+		const struct wlr_vk_format_props *props, uint64_t mod, bool render) {
+	uint32_t len;
+	const struct wlr_vk_format_modifier_props *mods;
+	if (render) {
+		len = props->dmabuf.render_mod_count;
+		mods = props->dmabuf.render_mods;
+	} else {
+		len = props->dmabuf.texture_mod_count;
+		mods = props->dmabuf.texture_mods;
+	}
+
+	for (uint32_t i = 0; i < len; ++i) {
+		if (mods[i].props.drmFormatModifier == mod) {
+			return &mods[i];
+		}
+	}
+	return NULL;
+}
+
+bool vulkan_format_is_ycbcr(const struct wlr_vk_format *format) {
+	return pixel_format_is_ycbcr(format->drm);
+}
+
+
+#endif /* WLR_HAS_VULKAN_RENDERER */
+#if WLR_HAS_VULKAN_RENDERER
+/* ===== source: render/vulkan/renderer.c ===== */
+#include <assert.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <stdlib.h>
+#include <stdint.h>
+#include <sys/types.h>
+#include <unistd.h>
+#include <drm_fourcc.h>
+#include <vulkan/vulkan.h>
+#include <wayland-util.h>
+#include <xf86drm.h>
+
+
+// TODO:
+// - use a pipeline cache (not sure when to save though, after every pipeline
+//   creation?)
+// - create pipelines as derivatives of each other
+// - evaluate if creating VkDeviceMemory pools is a good idea.
+//   We can expect wayland client images to be fairly large (and shouldn't
+//   have more than 4k of those I guess) but pooling memory allocations
+//   might still be a good idea.
+
+static const VkDeviceSize WLR_render_vulkan_renderer_c_min_stage_size = 1024 * 1024; // 1MB
+static const VkDeviceSize WLR_render_vulkan_renderer_c_max_stage_size = 256 * WLR_render_vulkan_renderer_c_min_stage_size; // 256MB
+static const size_t WLR_render_vulkan_renderer_c_start_descriptor_pool_size = 256u;
+static bool WLR_render_vulkan_renderer_c_default_debug = true;
+
+static const struct wlr_renderer_impl WLR_render_vulkan_renderer_c_renderer_impl;
+
+bool wlr_renderer_is_vk(const struct wlr_renderer *wlr_renderer) {
+	return wlr_renderer->impl == &WLR_render_vulkan_renderer_c_renderer_impl;
+}
+
+struct wlr_vk_renderer *vulkan_get_renderer(struct wlr_renderer *wlr_renderer) {
+	assert(wlr_renderer_is_vk(wlr_renderer));
+	struct wlr_vk_renderer *renderer = wl_container_of(wlr_renderer, renderer, wlr_renderer);
+	return renderer;
+}
+
+static struct wlr_vk_render_format_setup *WLR_render_vulkan_renderer_c_find_or_create_render_setup(
+		struct wlr_vk_renderer *renderer, const struct wlr_vk_format *format,
+		bool has_blending_buffer, bool srgb);
+
+static struct wlr_vk_descriptor_pool *WLR_render_vulkan_renderer_c_alloc_ds(
+		struct wlr_vk_renderer *renderer, VkDescriptorSet *ds,
+		VkDescriptorType type, const VkDescriptorSetLayout *layout,
+		struct wl_list *pool_list, size_t *last_pool_size) {
+	VkResult res;
+
+	VkDescriptorSetAllocateInfo ds_info = {
+		.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+		.descriptorSetCount = 1,
+		.pSetLayouts = layout,
+	};
+
+	struct wlr_vk_descriptor_pool *pool;
+	wl_list_for_each(pool, pool_list, link) {
+		if (pool->free > 0) {
+			ds_info.descriptorPool = pool->pool;
+			res = vkAllocateDescriptorSets(renderer->dev->dev, &ds_info, ds);
+			switch (res) {
+			case VK_ERROR_FRAGMENTED_POOL:
+			case VK_ERROR_OUT_OF_POOL_MEMORY:
+				// Descriptor sets with more than one descriptor can cause us
+				// to run out of pool memory early or lead to fragmentation
+				// that makes the pool unable to service our allocation
+				// request. Try the next pool or allocate a new one.
+				continue;
+			case VK_SUCCESS:
+				--pool->free;
+				return pool;
+			default:
+				wlr_vk_error("vkAllocateDescriptorSets", res);
+				return NULL;
+			}
+		}
+	}
+
+	pool = calloc(1, sizeof(*pool));
+	if (!pool) {
+		wlr_log_errno(WLR_ERROR, "allocation failed");
+		return NULL;
+	}
+
+	size_t count = 2 * (*last_pool_size);
+	if (!count) {
+		count = WLR_render_vulkan_renderer_c_start_descriptor_pool_size;
+	}
+
+	pool->free = count;
+	VkDescriptorPoolSize pool_size = {
+		.descriptorCount = count,
+		.type = type,
+	};
+
+	VkDescriptorPoolCreateInfo dpool_info = {
+		.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
+		.maxSets = count,
+		.poolSizeCount = 1,
+		.pPoolSizes = &pool_size,
+		.flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT,
+	};
+
+	res = vkCreateDescriptorPool(renderer->dev->dev, &dpool_info, NULL,
+		&pool->pool);
+	if (res != VK_SUCCESS) {
+		wlr_vk_error("vkCreateDescriptorPool", res);
+		free(pool);
+		return NULL;
+	}
+
+	*last_pool_size = count;
+	wl_list_insert(pool_list, &pool->link);
+
+	ds_info.descriptorPool = pool->pool;
+	res = vkAllocateDescriptorSets(renderer->dev->dev, &ds_info, ds);
+	if (res != VK_SUCCESS) {
+		wlr_vk_error("vkAllocateDescriptorSets", res);
+		return NULL;
+	}
+
+	--pool->free;
+	return pool;
+}
+
+struct wlr_vk_descriptor_pool *vulkan_alloc_texture_ds(
+		struct wlr_vk_renderer *renderer, VkDescriptorSetLayout ds_layout,
+		VkDescriptorSet *ds) {
+	return WLR_render_vulkan_renderer_c_alloc_ds(renderer, ds, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+		&ds_layout, &renderer->descriptor_pools,
+		&renderer->last_pool_size);
+}
+
+struct wlr_vk_descriptor_pool *vulkan_alloc_blend_ds(
+	struct wlr_vk_renderer *renderer, VkDescriptorSet *ds) {
+	return WLR_render_vulkan_renderer_c_alloc_ds(renderer, ds, VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT,
+		&renderer->output_ds_srgb_layout, &renderer->output_descriptor_pools,
+		&renderer->last_output_pool_size);
+}
+
+void vulkan_free_ds(struct wlr_vk_renderer *renderer,
+		struct wlr_vk_descriptor_pool *pool, VkDescriptorSet ds) {
+	vkFreeDescriptorSets(renderer->dev->dev, pool->pool, 1, &ds);
+	++pool->free;
+}
+
+static void WLR_render_vulkan_renderer_c_destroy_render_format_setup(struct wlr_vk_renderer *renderer,
+		struct wlr_vk_render_format_setup *setup) {
+	if (!setup) {
+		return;
+	}
+
+	VkDevice dev = renderer->dev->dev;
+	vkDestroyRenderPass(dev, setup->render_pass, NULL);
+	vkDestroyRenderPass(dev, setup->render_pass_clear, NULL);
+	vkDestroyPipeline(dev, setup->output_pipe_identity, NULL);
+	vkDestroyPipeline(dev, setup->output_pipe_srgb, NULL);
+	vkDestroyPipeline(dev, setup->output_pipe_pq, NULL);
+	vkDestroyPipeline(dev, setup->output_pipe_lut3d, NULL);
+	vkDestroyPipeline(dev, setup->output_pipe_gamma22, NULL);
+	vkDestroyPipeline(dev, setup->output_pipe_bt1886, NULL);
+
+	struct wlr_vk_pipeline *pipeline, *tmp_pipeline;
+	wl_list_for_each_safe(pipeline, tmp_pipeline, &setup->pipelines, link) {
+		vkDestroyPipeline(dev, pipeline->vk, NULL);
+		free(pipeline);
+	}
+
+	free(setup);
+}
+
+static void WLR_render_vulkan_renderer_c_stage_buffer_destroy(struct wlr_vk_renderer *r,
+		struct wlr_vk_stage_buffer *buffer) {
+	if (!buffer) {
+		return;
+	}
+
+	wl_array_release(&buffer->watermarks);
+	if (buffer->cpu_mapping) {
+		vkUnmapMemory(r->dev->dev, buffer->memory);
+		buffer->cpu_mapping = NULL;
+	}
+	if (buffer->buffer) {
+		vkDestroyBuffer(r->dev->dev, buffer->buffer, NULL);
+	}
+	if (buffer->memory) {
+		vkFreeMemory(r->dev->dev, buffer->memory, NULL);
+	}
+
+	wl_list_remove(&buffer->link);
+	free(buffer);
+}
+
+static struct wlr_vk_stage_buffer *WLR_render_vulkan_renderer_c_stage_buffer_create(
+		struct wlr_vk_renderer *r, VkDeviceSize bsize) {
+	struct wlr_vk_stage_buffer *buf = calloc(1, sizeof(*buf));
+	if (!buf) {
+		wlr_log_errno(WLR_ERROR, "Allocation failed");
+		return NULL;
+	}
+
+	wl_list_init(&buf->link);
+
+	VkResult res;
+	VkBufferCreateInfo buf_info = {
+		.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+		.size = bsize,
+		.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT |
+			VK_BUFFER_USAGE_TRANSFER_SRC_BIT |
+			VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+		.sharingMode = VK_SHARING_MODE_EXCLUSIVE,
+	};
+	res = vkCreateBuffer(r->dev->dev, &buf_info, NULL, &buf->buffer);
+	if (res != VK_SUCCESS) {
+		wlr_vk_error("vkCreateBuffer", res);
+		goto error;
+	}
+
+	VkMemoryRequirements mem_reqs;
+	vkGetBufferMemoryRequirements(r->dev->dev, buf->buffer, &mem_reqs);
+
+	int mem_type_index = vulkan_find_mem_type(r->dev,
+		VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+		VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, mem_reqs.memoryTypeBits);
+	if (mem_type_index < 0) {
+		wlr_log(WLR_ERROR, "Failed to find memory type");
+		goto error;
+	}
+
+	VkMemoryAllocateInfo mem_info = {
+		.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
+		.allocationSize = mem_reqs.size,
+		.memoryTypeIndex = (uint32_t)mem_type_index,
+	};
+	res = vkAllocateMemory(r->dev->dev, &mem_info, NULL, &buf->memory);
+	if (res != VK_SUCCESS) {
+		wlr_vk_error("vkAllocateMemory", res);
+		goto error;
+	}
+
+	res = vkBindBufferMemory(r->dev->dev, buf->buffer, buf->memory, 0);
+	if (res != VK_SUCCESS) {
+		wlr_vk_error("vkBindBufferMemory", res);
+		goto error;
+	}
+
+	res = vkMapMemory(r->dev->dev, buf->memory, 0, VK_WHOLE_SIZE, 0, &buf->cpu_mapping);
+	if (res != VK_SUCCESS) {
+		wlr_vk_error("vkMapMemory", res);
+		goto error;
+	}
+
+	buf->buf_size = bsize;
+	return buf;
+
+error:
+	WLR_render_vulkan_renderer_c_stage_buffer_destroy(r, buf);
+	return NULL;
+}
+
+void vulkan_stage_buffer_reclaim(struct wlr_vk_stage_buffer *buf,
+		uint64_t current_point) {
+
+	size_t completed = 0;
+	struct wlr_vk_stage_watermark *mark;
+	wl_array_for_each(mark, &buf->watermarks) {
+		if (mark->timeline_point > current_point) {
+			break;
+		}
+		buf->tail = mark->head;
+		completed++;
+	}
+
+	if (completed > 0) {
+		completed *= sizeof(struct wlr_vk_stage_watermark);
+		if (completed == buf->watermarks.size) {
+			buf->watermarks.size = 0;
+		} else {
+			array_remove_at(&buf->watermarks, 0, completed);
+		}
+	}
+}
+
+VkDeviceSize vulkan_stage_buffer_alloc(struct wlr_vk_stage_buffer *buf,
+		VkDeviceSize size, VkDeviceSize alignment) {
+	VkDeviceSize head = buf->head;
+
+	// Round up to the next multiple of alignment
+	VkDeviceSize rem = head % alignment;
+	if (rem != 0) {
+		head += alignment - rem;
+	}
+
+	VkDeviceSize end = head >= buf->tail ? buf->buf_size : buf->tail;
+	if (head + size < end) {
+		// Regular allocation head till end of available space
+		buf->head = head + size;
+		return head;
+	} else if (size < buf->tail && head >= buf->tail) {
+		// First allocation after wrap-around
+		buf->head = size;
+		return 0;
+	}
+
+	return (VkDeviceSize)-1;
+}
+
+struct wlr_vk_buffer_span vulkan_get_stage_span(struct wlr_vk_renderer *r,
+		VkDeviceSize size, VkDeviceSize alignment) {
+	if (size >= WLR_render_vulkan_renderer_c_max_stage_size) {
+		wlr_log(WLR_ERROR, "cannot allocate stage buffer: "
+			"requested size (%zu bytes) exceeds maximum (%zu bytes)",
+			(size_t)size, (size_t)WLR_render_vulkan_renderer_c_max_stage_size-1);
+		goto error;
+	}
+
+	VkDeviceSize max_buf_size = WLR_render_vulkan_renderer_c_min_stage_size / 2;
+	struct wlr_vk_stage_buffer *buf;
+	wl_list_for_each(buf, &r->stage.buffers, link) {
+		VkDeviceSize offset = vulkan_stage_buffer_alloc(buf, size, alignment);
+		if (offset != (VkDeviceSize)-1) {
+			return (struct wlr_vk_buffer_span) {
+				.buffer = buf,
+				.offset = offset,
+				.size = size,
+			};
+		}
+		if (buf->buf_size > max_buf_size) {
+			max_buf_size = buf->buf_size;
+		}
+	}
+
+	VkDeviceSize bsize = max_buf_size * 2;
+	while (size * 2 > bsize) {
+		bsize *= 2;
+	}
+	if (bsize > WLR_render_vulkan_renderer_c_max_stage_size) {
+		wlr_log(WLR_INFO, "vulkan stage buffer has reached max size");
+		bsize = WLR_render_vulkan_renderer_c_max_stage_size;
+	}
+
+	struct wlr_vk_stage_buffer *new_buf = WLR_render_vulkan_renderer_c_stage_buffer_create(r, bsize);
+	if (new_buf == NULL) {
+		goto error;
+	}
+
+	wl_list_insert(r->stage.buffers.prev, &new_buf->link);
+
+	VkDeviceSize offset = vulkan_stage_buffer_alloc(new_buf, size, alignment);
+	assert(offset != (VkDeviceSize)-1);
+
+	return (struct wlr_vk_buffer_span) {
+		.buffer = new_buf,
+		.offset = offset,
+		.size = size,
+	};
+
+error:
+	return (struct wlr_vk_buffer_span) {
+		.buffer = NULL,
+		.offset = 0,
+		.size = 0,
+	};
+}
+
+void vulkan_stage_mark_submit(struct wlr_vk_renderer *renderer,
+		uint64_t timeline_point) {
+	struct wlr_vk_stage_buffer *buf;
+	wl_list_for_each(buf, &renderer->stage.buffers, link) {
+		if (buf->head == buf->tail) {
+			continue;
+		}
+
+		struct wlr_vk_stage_watermark *mark = wl_array_add(
+			&buf->watermarks, sizeof(*mark));
+		if (mark == NULL) {
+			wlr_log_errno(WLR_ERROR, "Allocation failed");
+			continue;
+		}
+
+		*mark = (struct wlr_vk_stage_watermark){
+			.head = buf->head,
+			.timeline_point = timeline_point,
+		};
+	}
+}
+
+static void WLR_render_vulkan_renderer_c_stage_buffer_gc(struct wlr_vk_renderer *renderer, uint64_t current_point) {
+	struct wlr_vk_stage_buffer *buf, *buf_tmp;
+	wl_list_for_each_safe(buf, buf_tmp, &renderer->stage.buffers, link) {
+		if (buf->head != buf->tail) {
+			buf->empty_gc_cnt = 0;
+			vulkan_stage_buffer_reclaim(buf, current_point);
+			continue;
+		}
+		if (buf->buf_size <= WLR_render_vulkan_renderer_c_min_stage_size) {
+			// We will not deallocate the first buffer
+			continue;
+		}
+
+		buf->empty_gc_cnt++;
+		if (buf->empty_gc_cnt >= 1000) {
+			// This buffer hasn't been used for a while, so let's deallocate it
+			WLR_render_vulkan_renderer_c_stage_buffer_destroy(renderer, buf);
+		}
+	}
+}
+
+VkCommandBuffer vulkan_record_stage_cb(struct wlr_vk_renderer *renderer) {
+	if (renderer->stage.cb == NULL) {
+		renderer->stage.cb = vulkan_acquire_command_buffer(renderer);
+		if (renderer->stage.cb == NULL) {
+			return VK_NULL_HANDLE;
+		}
+
+		VkCommandBufferBeginInfo begin_info = {
+			.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+		};
+		vkBeginCommandBuffer(renderer->stage.cb->vk, &begin_info);
+	}
+
+	return renderer->stage.cb->vk;
+}
+
+VkSemaphore vulkan_command_buffer_wait_sync_file(struct wlr_vk_renderer *renderer,
+		struct wlr_vk_command_buffer *render_cb, size_t sem_index, int sync_file_fd) {
+	VkResult res;
+
+	VkSemaphore *wait_semaphores = render_cb->wait_semaphores.data;
+	size_t wait_semaphores_len = render_cb->wait_semaphores.size / sizeof(wait_semaphores[0]);
+
+	VkSemaphore *sem_ptr;
+	if (sem_index >= wait_semaphores_len) {
+		sem_ptr = wl_array_add(&render_cb->wait_semaphores, sizeof(*sem_ptr));
+		if (sem_ptr == NULL) {
+			return VK_NULL_HANDLE;
+		}
+		*sem_ptr = VK_NULL_HANDLE;
+	} else {
+		sem_ptr = &wait_semaphores[sem_index];
+	}
+
+	if (*sem_ptr == VK_NULL_HANDLE) {
+		VkSemaphoreCreateInfo semaphore_info = {
+			.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO,
+		};
+		res = vkCreateSemaphore(renderer->dev->dev, &semaphore_info, NULL, sem_ptr);
+		if (res != VK_SUCCESS) {
+			wlr_vk_error("vkCreateSemaphore", res);
+			return VK_NULL_HANDLE;
+		}
+	}
+
+	VkImportSemaphoreFdInfoKHR import_info = {
+		.sType = VK_STRUCTURE_TYPE_IMPORT_SEMAPHORE_FD_INFO_KHR,
+		.handleType = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT,
+		.flags = VK_SEMAPHORE_IMPORT_TEMPORARY_BIT,
+		.semaphore = *sem_ptr,
+		.fd = sync_file_fd,
+	};
+	res = renderer->dev->api.vkImportSemaphoreFdKHR(renderer->dev->dev, &import_info);
+	if (res != VK_SUCCESS) {
+		wlr_vk_error("vkImportSemaphoreFdKHR", res);
+		return VK_NULL_HANDLE;
+	}
+
+	return *sem_ptr;
+}
+
+bool vulkan_submit_stage_wait(struct wlr_vk_renderer *renderer, int wait_sync_file_fd) {
+	if (renderer->stage.cb == NULL) {
+		return false;
+	}
+
+	struct wlr_vk_command_buffer *cb = renderer->stage.cb;
+	renderer->stage.cb = NULL;
+
+	uint64_t timeline_point = vulkan_end_command_buffer(cb, renderer);
+	if (timeline_point == 0) {
+		return false;
+	}
+
+	VkSemaphore wait_semaphore;
+	VkPipelineStageFlags wait_stage = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+	VkTimelineSemaphoreSubmitInfoKHR timeline_submit_info = {
+		.sType = VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO_KHR,
+		.signalSemaphoreValueCount = 1,
+		.pSignalSemaphoreValues = &timeline_point,
+	};
+	VkSubmitInfo submit_info = {
+		.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
+		.pNext = &timeline_submit_info,
+		.commandBufferCount = 1,
+		.pCommandBuffers = &cb->vk,
+		.signalSemaphoreCount = 1,
+		.pSignalSemaphores = &renderer->timeline_semaphore,
+	};
+
+	if (wait_sync_file_fd != -1) {
+		wait_semaphore = vulkan_command_buffer_wait_sync_file(renderer, cb, 0, wait_sync_file_fd);
+		if (wait_semaphore == VK_NULL_HANDLE) {
+			return false;
+		}
+		submit_info.waitSemaphoreCount = 1;
+		submit_info.pWaitSemaphores = &wait_semaphore;
+		submit_info.pWaitDstStageMask = &wait_stage;
+	}
+
+	vulkan_stage_mark_submit(renderer, timeline_point);
+
+	VkResult res = vkQueueSubmit(renderer->dev->queue, 1, &submit_info, VK_NULL_HANDLE);
+	if (res != VK_SUCCESS) {
+		wlr_vk_error("vkQueueSubmit", res);
+		return false;
+	}
+
+	if (!vulkan_wait_command_buffer(cb, renderer)) {
+		return false;
+	}
+
+	// We did a blocking wait so this is now the current point
+	WLR_render_vulkan_renderer_c_stage_buffer_gc(renderer, timeline_point);
+	return true;
+}
+
+struct wlr_vk_format_props *vulkan_format_props_from_drm(
+		struct wlr_vk_device *dev, uint32_t drm_fmt) {
+	for (size_t i = 0u; i < dev->format_prop_count; ++i) {
+		if (dev->format_props[i].format.drm == drm_fmt) {
+			return &dev->format_props[i];
+		}
+	}
+	return NULL;
+}
+
+static bool WLR_render_vulkan_renderer_c_init_command_buffer(struct wlr_vk_command_buffer *cb,
+		struct wlr_vk_renderer *renderer) {
+	VkResult res;
+
+	VkCommandBuffer vk_cb = VK_NULL_HANDLE;
+	VkCommandBufferAllocateInfo cmd_buf_info = {
+		.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
+		.commandPool = renderer->command_pool,
+		.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
+		.commandBufferCount = 1,
+	};
+	res = vkAllocateCommandBuffers(renderer->dev->dev, &cmd_buf_info, &vk_cb);
+	if (res != VK_SUCCESS) {
+		wlr_vk_error("vkAllocateCommandBuffers", res);
+		return false;
+	}
+
+	*cb = (struct wlr_vk_command_buffer){
+		.vk = vk_cb,
+	};
+	wl_list_init(&cb->destroy_textures);
+	return true;
+}
+
+bool vulkan_wait_command_buffer(struct wlr_vk_command_buffer *cb,
+		struct wlr_vk_renderer *renderer) {
+	VkResult res;
+
+	assert(cb->vk != VK_NULL_HANDLE && !cb->recording);
+
+	VkSemaphoreWaitInfoKHR wait_info = {
+		.sType = VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO_KHR,
+		.semaphoreCount = 1,
+		.pSemaphores = &renderer->timeline_semaphore,
+		.pValues = &cb->timeline_point,
+	};
+	res = renderer->dev->api.vkWaitSemaphoresKHR(renderer->dev->dev, &wait_info, UINT64_MAX);
+	if (res != VK_SUCCESS) {
+		wlr_vk_error("vkWaitSemaphoresKHR", res);
+		return false;
+	}
+
+	return true;
+}
+
+static void WLR_render_vulkan_renderer_c_release_command_buffer_resources(struct wlr_vk_command_buffer *cb,
+		struct wlr_vk_renderer *renderer) {
+	struct wlr_vk_texture *texture, *texture_tmp;
+	wl_list_for_each_safe(texture, texture_tmp, &cb->destroy_textures, destroy_link) {
+		wl_list_remove(&texture->destroy_link);
+		texture->last_used_cb = NULL;
+		wlr_texture_destroy(&texture->wlr_texture);
+	}
+
+	if (cb->color_transform) {
+		wlr_color_transform_unref(cb->color_transform);
+		cb->color_transform = NULL;
+	}
+}
+
+static struct wlr_vk_command_buffer *WLR_render_vulkan_renderer_c_get_command_buffer(
+		struct wlr_vk_renderer *renderer) {
+	VkResult res;
+
+	uint64_t current_point;
+	res = renderer->dev->api.vkGetSemaphoreCounterValueKHR(renderer->dev->dev,
+		renderer->timeline_semaphore, &current_point);
+	if (res != VK_SUCCESS) {
+		wlr_vk_error("vkGetSemaphoreCounterValueKHR", res);
+		return NULL;
+	}
+
+	WLR_render_vulkan_renderer_c_stage_buffer_gc(renderer, current_point);
+
+	// Destroy textures for completed command buffers
+	for (size_t i = 0; i < VULKAN_COMMAND_BUFFERS_CAP; i++) {
+		struct wlr_vk_command_buffer *cb = &renderer->command_buffers[i];
+		if (cb->vk != VK_NULL_HANDLE && !cb->recording &&
+				cb->timeline_point <= current_point) {
+			WLR_render_vulkan_renderer_c_release_command_buffer_resources(cb, renderer);
+		}
+	}
+
+	// First try to find an existing command buffer which isn't busy
+	struct wlr_vk_command_buffer *unused = NULL;
+	struct wlr_vk_command_buffer *wait = NULL;
+	for (size_t i = 0; i < VULKAN_COMMAND_BUFFERS_CAP; i++) {
+		struct wlr_vk_command_buffer *cb = &renderer->command_buffers[i];
+		if (cb->vk == VK_NULL_HANDLE) {
+			unused = cb;
+			break;
+		}
+		if (cb->recording) {
+			continue;
+		}
+
+		if (cb->timeline_point <= current_point) {
+			return cb;
+		}
+		if (wait == NULL || cb->timeline_point < wait->timeline_point) {
+			wait = cb;
+		}
+	}
+
+	// If there is an unused slot, initialize it
+	if (unused != NULL) {
+		if (!WLR_render_vulkan_renderer_c_init_command_buffer(unused, renderer)) {
+			return NULL;
+		}
+		return unused;
+	}
+
+	// Block until a busy command buffer becomes available
+	if (!vulkan_wait_command_buffer(wait, renderer)) {
+		return NULL;
+	}
+	return wait;
+}
+
+struct wlr_vk_command_buffer *vulkan_acquire_command_buffer(
+		struct wlr_vk_renderer *renderer) {
+	struct wlr_vk_command_buffer *cb = WLR_render_vulkan_renderer_c_get_command_buffer(renderer);
+	if (cb == NULL) {
+		return NULL;
+	}
+
+	assert(!cb->recording);
+	cb->recording = true;
+
+	return cb;
+}
+
+uint64_t vulkan_end_command_buffer(struct wlr_vk_command_buffer *cb,
+		struct wlr_vk_renderer *renderer) {
+	assert(cb->recording);
+	cb->recording = false;
+
+	VkResult res = vkEndCommandBuffer(cb->vk);
+	if (res != VK_SUCCESS) {
+		wlr_vk_error("vkEndCommandBuffer", res);
+		return 0;
+	}
+
+	renderer->timeline_point++;
+	cb->timeline_point = renderer->timeline_point;
+	return cb->timeline_point;
+}
+
+void vulkan_reset_command_buffer(struct wlr_vk_command_buffer *cb) {
+	if (cb == NULL) {
+		return;
+	}
+
+	cb->recording = false;
+
+	VkResult res = vkResetCommandBuffer(cb->vk, 0);
+	if (res != VK_SUCCESS) {
+		wlr_vk_error("vkResetCommandBuffer", res);
+	}
+}
+
+static void WLR_render_vulkan_renderer_c_finish_render_buffer_out(struct wlr_vk_render_buffer_out *out,
+		VkDevice dev) {
+	vkDestroyFramebuffer(dev, out->framebuffer, NULL);
+	vkDestroyImageView(dev, out->image_view, NULL);
+}
+
+static void WLR_render_vulkan_renderer_c_destroy_render_buffer(struct wlr_vk_render_buffer *buffer) {
+	wl_list_remove(&buffer->link);
+	wlr_addon_finish(&buffer->addon);
+
+	VkDevice dev = buffer->renderer->dev->dev;
+
+	// TODO: asynchronously wait for the command buffers using this render
+	// buffer to complete (just like we do for textures)
+	VkResult res = vkQueueWaitIdle(buffer->renderer->dev->queue);
+	if (res != VK_SUCCESS) {
+		wlr_vk_error("vkQueueWaitIdle", res);
+	}
+
+	WLR_render_vulkan_renderer_c_finish_render_buffer_out(&buffer->linear.out, dev);
+	WLR_render_vulkan_renderer_c_finish_render_buffer_out(&buffer->srgb.out, dev);
+
+	WLR_render_vulkan_renderer_c_finish_render_buffer_out(&buffer->two_pass.out, dev);
+	vkDestroyImage(dev, buffer->two_pass.blend_image, NULL);
+	vkFreeMemory(dev, buffer->two_pass.blend_memory, NULL);
+	vkDestroyImageView(dev, buffer->two_pass.blend_image_view, NULL);
+	if (buffer->two_pass.blend_attachment_pool) {
+		vulkan_free_ds(buffer->renderer, buffer->two_pass.blend_attachment_pool,
+			buffer->two_pass.blend_descriptor_set);
+	}
+
+	vkDestroyImage(dev, buffer->image, NULL);
+	for (size_t i = 0u; i < buffer->mem_count; ++i) {
+		vkFreeMemory(dev, buffer->memories[i], NULL);
+	}
+
+	free(buffer);
+}
+
+static void WLR_render_vulkan_renderer_c_handle_render_buffer_destroy(struct wlr_addon *addon) {
+	struct wlr_vk_render_buffer *buffer = wl_container_of(addon, buffer, addon);
+	WLR_render_vulkan_renderer_c_destroy_render_buffer(buffer);
+}
+
+static struct wlr_addon_interface WLR_render_vulkan_renderer_c_render_buffer_addon_impl = {
+	.name = "wlr_vk_render_buffer",
+	.destroy = WLR_render_vulkan_renderer_c_handle_render_buffer_destroy,
+};
+
+bool vulkan_setup_two_pass_framebuffer(struct wlr_vk_render_buffer *buffer,
+		const struct wlr_dmabuf_attributes *dmabuf) {
+	struct wlr_vk_renderer *renderer = buffer->renderer;
+	VkResult res;
+	VkDevice dev = renderer->dev->dev;
+
+	const struct wlr_vk_format_props *fmt = vulkan_format_props_from_drm(
+		renderer->dev, dmabuf->format);
+	assert(fmt);
+
+	VkImageViewCreateInfo view_info = {
+		.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+		.image = buffer->image,
+		.viewType = VK_IMAGE_VIEW_TYPE_2D,
+		.format = fmt->format.vk,
+		.components.r = VK_COMPONENT_SWIZZLE_IDENTITY,
+		.components.g = VK_COMPONENT_SWIZZLE_IDENTITY,
+		.components.b = VK_COMPONENT_SWIZZLE_IDENTITY,
+		.components.a = VK_COMPONENT_SWIZZLE_IDENTITY,
+		.subresourceRange = (VkImageSubresourceRange) {
+			.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+			.baseMipLevel = 0,
+			.levelCount = 1,
+			.baseArrayLayer = 0,
+			.layerCount = 1,
+		},
+	};
+
+	res = vkCreateImageView(dev, &view_info, NULL, &buffer->two_pass.out.image_view);
+	if (res != VK_SUCCESS) {
+		wlr_vk_error("vkCreateImageView failed", res);
+		goto error;
+	}
+
+	buffer->two_pass.render_setup = WLR_render_vulkan_renderer_c_find_or_create_render_setup(
+		renderer, &fmt->format, true, false);
+	if (!buffer->two_pass.render_setup) {
+		goto error;
+	}
+
+	// Set up an extra 16F buffer on which to do linear blending,
+	// and afterwards to render onto the target
+	VkImageCreateInfo img_info = {
+		.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+		.imageType = VK_IMAGE_TYPE_2D,
+		.format = VK_FORMAT_R16G16B16A16_SFLOAT,
+		.mipLevels = 1,
+		.arrayLayers = 1,
+		.samples = VK_SAMPLE_COUNT_1_BIT,
+		.sharingMode = VK_SHARING_MODE_EXCLUSIVE,
+		.tiling = VK_IMAGE_TILING_OPTIMAL,
+		.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+		.extent = (VkExtent3D) { dmabuf->width, dmabuf->height, 1 },
+		.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT,
+	};
+
+	res = vkCreateImage(dev, &img_info, NULL, &buffer->two_pass.blend_image);
+	if (res != VK_SUCCESS) {
+		wlr_vk_error("vkCreateImage failed", res);
+		goto error;
+	}
+
+	VkMemoryRequirements mem_reqs;
+	vkGetImageMemoryRequirements(dev, buffer->two_pass.blend_image, &mem_reqs);
+
+	int mem_type_index = vulkan_find_mem_type(renderer->dev,
+		VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, mem_reqs.memoryTypeBits);
+	if (mem_type_index == -1) {
+		wlr_log(WLR_ERROR, "failed to find suitable vulkan memory type");
+		goto error;
+	}
+
+	VkMemoryAllocateInfo mem_info = {
+		.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
+		.allocationSize = mem_reqs.size,
+		.memoryTypeIndex = mem_type_index,
+	};
+
+	res = vkAllocateMemory(dev, &mem_info, NULL, &buffer->two_pass.blend_memory);
+	if (res != VK_SUCCESS) {
+		wlr_vk_error("vkAllocatorMemory failed", res);
+		goto error;
+	}
+
+	res = vkBindImageMemory(dev, buffer->two_pass.blend_image, buffer->two_pass.blend_memory, 0);
+	if (res != VK_SUCCESS) {
+		wlr_vk_error("vkBindMemory failed", res);
+		goto error;
+	}
+
+	VkImageViewCreateInfo blend_view_info = {
+		.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+		.image = buffer->two_pass.blend_image,
+		.viewType = VK_IMAGE_VIEW_TYPE_2D,
+		.format = img_info.format,
+		.components.r = VK_COMPONENT_SWIZZLE_IDENTITY,
+		.components.g = VK_COMPONENT_SWIZZLE_IDENTITY,
+		.components.b = VK_COMPONENT_SWIZZLE_IDENTITY,
+		.components.a = VK_COMPONENT_SWIZZLE_IDENTITY,
+		.subresourceRange = (VkImageSubresourceRange) {
+			.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+			.baseMipLevel = 0,
+			.levelCount = 1,
+			.baseArrayLayer = 0,
+			.layerCount = 1,
+		},
+	};
+
+	res = vkCreateImageView(dev, &blend_view_info, NULL, &buffer->two_pass.blend_image_view);
+	if (res != VK_SUCCESS) {
+		wlr_vk_error("vkCreateImageView failed", res);
+		goto error;
+	}
+
+	buffer->two_pass.blend_attachment_pool = vulkan_alloc_blend_ds(renderer,
+		&buffer->two_pass.blend_descriptor_set);
+	if (!buffer->two_pass.blend_attachment_pool) {
+		wlr_log(WLR_ERROR, "failed to allocate descriptor");
+		goto error;
+	}
+
+	VkDescriptorImageInfo ds_attach_info = {
+		.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+		.imageView = buffer->two_pass.blend_image_view,
+		.sampler = VK_NULL_HANDLE,
+	};
+	VkWriteDescriptorSet ds_write = {
+		.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+		.descriptorCount = 1,
+		.descriptorType = VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT,
+		.dstSet = buffer->two_pass.blend_descriptor_set,
+		.dstBinding = 0,
+		.pImageInfo = &ds_attach_info,
+	};
+	vkUpdateDescriptorSets(dev, 1, &ds_write, 0, NULL);
+
+	VkImageView attachments[] = {
+		buffer->two_pass.blend_image_view,
+		buffer->two_pass.out.image_view,
+	};
+	VkFramebufferCreateInfo fb_info = {
+		.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO,
+		.attachmentCount = sizeof(attachments) / sizeof(attachments[0]),
+		.pAttachments = attachments,
+		.flags = 0u,
+		.width = dmabuf->width,
+		.height = dmabuf->height,
+		.layers = 1u,
+		.renderPass = buffer->two_pass.render_setup->render_pass,
+	};
+
+	res = vkCreateFramebuffer(dev, &fb_info, NULL, &buffer->two_pass.out.framebuffer);
+	if (res != VK_SUCCESS) {
+		wlr_vk_error("vkCreateFramebuffer", res);
+		goto error;
+	}
+
+	return true;
+
+error:
+	// cleaning up everything is the caller's responsibility,
+	// since it will need to do this anyway if framebuffer setup fails
+	return false;
+}
+
+bool vulkan_setup_one_pass_framebuffer(struct wlr_vk_render_buffer *buffer,
+		const struct wlr_dmabuf_attributes *dmabuf, bool srgb) {
+	struct wlr_vk_renderer *renderer = buffer->renderer;
+	VkResult res;
+	VkDevice dev = renderer->dev->dev;
+
+	const struct wlr_vk_format_props *fmt = vulkan_format_props_from_drm(
+		renderer->dev, dmabuf->format);
+	assert(fmt);
+
+	VkFormat vk_fmt = srgb ? fmt->format.vk_srgb : fmt->format.vk;
+	assert(vk_fmt != VK_FORMAT_UNDEFINED);
+
+	struct wlr_vk_render_buffer_out *out = srgb ? &buffer->srgb.out : &buffer->linear.out;
+
+	// Set up the srgb framebuffer by default; two-pass framebuffer and
+	// blending image will be set up later if necessary
+	VkImageViewCreateInfo view_info = {
+		.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+		.image = buffer->image,
+		.viewType = VK_IMAGE_VIEW_TYPE_2D,
+		.format = vk_fmt,
+		.components.r = VK_COMPONENT_SWIZZLE_IDENTITY,
+		.components.g = VK_COMPONENT_SWIZZLE_IDENTITY,
+		.components.b = VK_COMPONENT_SWIZZLE_IDENTITY,
+		.components.a = VK_COMPONENT_SWIZZLE_IDENTITY,
+		.subresourceRange = (VkImageSubresourceRange) {
+			.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+			.baseMipLevel = 0,
+			.levelCount = 1,
+			.baseArrayLayer = 0,
+			.layerCount = 1,
+		},
+	};
+
+	res = vkCreateImageView(dev, &view_info, NULL, &out->image_view);
+	if (res != VK_SUCCESS) {
+		wlr_vk_error("vkCreateImageView failed", res);
+		goto error;
+	}
+
+	struct wlr_vk_render_format_setup *render_setup =
+		WLR_render_vulkan_renderer_c_find_or_create_render_setup(renderer, &fmt->format, false, srgb);
+	if (!render_setup) {
+		goto error;
+	}
+
+	VkFramebufferCreateInfo fb_info = {
+		.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO,
+		.attachmentCount = 1,
+		.pAttachments = &out->image_view,
+		.flags = 0u,
+		.width = dmabuf->width,
+		.height = dmabuf->height,
+		.layers = 1u,
+		.renderPass = render_setup->render_pass,
+	};
+
+	res = vkCreateFramebuffer(dev, &fb_info, NULL, &out->framebuffer);
+	if (res != VK_SUCCESS) {
+		wlr_vk_error("vkCreateFramebuffer", res);
+		goto error;
+	}
+
+	if (srgb) {
+		buffer->srgb.render_setup = render_setup;
+	} else {
+		buffer->linear.render_setup = render_setup;
+	}
+
+	return true;
+
+error:
+	// cleaning up everything is the caller's responsibility,
+	// since it will need to do this anyway if framebuffer setup fails
+	return false;
+}
+
+static struct wlr_vk_render_buffer *WLR_render_vulkan_renderer_c_create_render_buffer(
+		struct wlr_vk_renderer *renderer, struct wlr_buffer *wlr_buffer) {
+	struct wlr_vk_render_buffer *buffer = calloc(1, sizeof(*buffer));
+	if (buffer == NULL) {
+		wlr_log_errno(WLR_ERROR, "Allocation failed");
+		return NULL;
+	}
+	buffer->wlr_buffer = wlr_buffer;
+	buffer->renderer = renderer;
+	wlr_addon_init(&buffer->addon, &wlr_buffer->addons, renderer,
+		&WLR_render_vulkan_renderer_c_render_buffer_addon_impl);
+	wl_list_insert(&renderer->render_buffers, &buffer->link);
+
+	struct wlr_dmabuf_attributes dmabuf = {0};
+	if (!wlr_buffer_get_dmabuf(wlr_buffer, &dmabuf)) {
+		goto error;
+	}
+
+	wlr_log(WLR_DEBUG, "vulkan create_render_buffer: %.4s, %dx%d",
+		(const char*) &dmabuf.format, dmabuf.width, dmabuf.height);
+
+	bool using_mutable_srgb = false;
+	buffer->image = vulkan_import_dmabuf(renderer, &dmabuf,
+		buffer->memories, &buffer->mem_count, true, &using_mutable_srgb);
+	if (!buffer->image) {
+		goto error;
+	}
+
+	const struct wlr_vk_format_props *fmt = vulkan_format_props_from_drm(
+		renderer->dev, dmabuf.format);
+	if (fmt == NULL) {
+		wlr_log(WLR_ERROR, "Unsupported pixel format %"PRIx32 " (%.4s)",
+			dmabuf.format, (const char*) &dmabuf.format);
+		goto error;
+	}
+
+	if (using_mutable_srgb) {
+		if (!vulkan_setup_one_pass_framebuffer(buffer, &dmabuf, true)) {
+			goto error;
+		}
+	} else {
+		// Set up the two-pass framebuffer & blending image
+		if (!vulkan_setup_two_pass_framebuffer(buffer, &dmabuf)) {
+			goto error;
+		}
+	}
+
+	return buffer;
+
+error:
+	if (buffer) {
+		WLR_render_vulkan_renderer_c_destroy_render_buffer(buffer);
+	}
+
+	wlr_dmabuf_attributes_finish(&dmabuf);
+	return NULL;
+}
+
+static struct wlr_vk_render_buffer *WLR_render_vulkan_renderer_c_get_render_buffer(
+		struct wlr_vk_renderer *renderer, struct wlr_buffer *wlr_buffer) {
+	struct wlr_addon *addon =
+		wlr_addon_find(&wlr_buffer->addons, renderer, &WLR_render_vulkan_renderer_c_render_buffer_addon_impl);
+	if (addon == NULL) {
+		return NULL;
+	}
+
+	struct wlr_vk_render_buffer *buffer = wl_container_of(addon, buffer, addon);
+	return buffer;
+}
+
+static bool WLR_render_vulkan_renderer_c_buffer_export_sync_file(struct wlr_vk_renderer *renderer, struct wlr_buffer *buffer,
+		uint32_t flags, int sync_file_fds[static WLR_DMABUF_MAX_PLANES]) {
+	struct wlr_dmabuf_attributes dmabuf = {0};
+	if (!wlr_buffer_get_dmabuf(buffer, &dmabuf)) {
+		wlr_log(WLR_ERROR, "wlr_buffer_get_dmabuf() failed");
+		return false;
+	}
+
+	if (!renderer->dev->implicit_sync_interop) {
+		// We have no choice but to block here sadly
+
+		for (int i = 0; i < dmabuf.n_planes; i++) {
+			struct pollfd pollfd = {
+				.fd = dmabuf.fd[i],
+				.events = (flags & DMA_BUF_SYNC_WRITE) ? POLLOUT : POLLIN,
+			};
+			int timeout_ms = 1000;
+			int ret = poll(&pollfd, 1, timeout_ms);
+			if (ret < 0) {
+				wlr_log_errno(WLR_ERROR, "Failed to wait for DMA-BUF fence");
+				return false;
+			} else if (ret == 0) {
+				wlr_log(WLR_ERROR, "Timed out while waiting for DMA-BUF fence");
+				return false;
+			}
+		}
+
+		return true;
+	}
+
+	for (int i = 0; i < dmabuf.n_planes; i++) {
+		int sync_file_fd = dmabuf_export_sync_file(dmabuf.fd[i], flags);
+		if (sync_file_fd < 0) {
+			wlr_log(WLR_ERROR, "Failed to extract DMA-BUF fence");
+			return false;
+		}
+
+		sync_file_fds[i] = sync_file_fd;
+	}
+
+	return true;
+}
+
+bool vulkan_sync_foreign_texture_acquire(struct wlr_vk_texture *texture,
+		int sync_file_fds[static WLR_DMABUF_MAX_PLANES]) {
+	return WLR_render_vulkan_renderer_c_buffer_export_sync_file(texture->renderer, texture->buffer, DMA_BUF_SYNC_READ, sync_file_fds);
+}
+
+bool vulkan_sync_render_buffer_acquire(struct wlr_vk_render_buffer *render_buffer,
+		int sync_file_fds[static WLR_DMABUF_MAX_PLANES]) {
+	return WLR_render_vulkan_renderer_c_buffer_export_sync_file(render_buffer->renderer, render_buffer->wlr_buffer,
+		DMA_BUF_SYNC_WRITE, sync_file_fds);
+}
+
+static bool WLR_render_vulkan_renderer_c_buffer_import_sync_file(struct wlr_buffer *buffer, uint32_t flags, int sync_file_fd) {
+	struct wlr_dmabuf_attributes dmabuf = {0};
+	if (!wlr_buffer_get_dmabuf(buffer, &dmabuf)) {
+		wlr_log(WLR_ERROR, "wlr_buffer_get_dmabuf() failed");
+		return false;
+	}
+
+	for (int i = 0; i < dmabuf.n_planes; i++) {
+		if (!dmabuf_import_sync_file(dmabuf.fd[i], flags,
+				sync_file_fd)) {
+			return false;
+		}
+	}
+
+	return true;
+}
+
+bool vulkan_sync_render_pass_release(struct wlr_vk_renderer *renderer,
+		struct wlr_vk_render_pass *pass) {
+	VkResult res;
+	struct wlr_vk_command_buffer *cb = pass->command_buffer;
+
+	if (!renderer->dev->implicit_sync_interop && pass->signal_timeline == NULL) {
+		// We have no choice but to block here sadly
+		return vulkan_wait_command_buffer(cb, renderer);
+	}
+
+	assert(cb->binary_semaphore != VK_NULL_HANDLE);
+
+	// Note: vkGetSemaphoreFdKHR implicitly resets the semaphore
+	const VkSemaphoreGetFdInfoKHR get_fence_fd_info = {
+		.sType = VK_STRUCTURE_TYPE_SEMAPHORE_GET_FD_INFO_KHR,
+		.semaphore = cb->binary_semaphore,
+		.handleType = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT,
+	};
+	int sync_file_fd = -1;
+	res = renderer->dev->api.vkGetSemaphoreFdKHR(renderer->dev->dev,
+		&get_fence_fd_info, &sync_file_fd);
+	if (res != VK_SUCCESS) {
+		wlr_vk_error("vkGetSemaphoreFdKHR", res);
+		return false;
+	}
+
+	bool ok = false;
+	if (pass->signal_timeline != NULL) {
+		if (!wlr_drm_syncobj_timeline_import_sync_file(pass->signal_timeline,
+				pass->signal_point, sync_file_fd)) {
+			goto out;
+		}
+	} else {
+		if (!WLR_render_vulkan_renderer_c_buffer_import_sync_file(pass->render_buffer->wlr_buffer, DMA_BUF_SYNC_WRITE, sync_file_fd)) {
+			goto out;
+		}
+
+		struct wlr_vk_render_pass_texture *pass_texture;
+		wl_array_for_each(pass_texture, &pass->textures) {
+			if (!WLR_render_vulkan_renderer_c_buffer_import_sync_file(pass_texture->texture->buffer, DMA_BUF_SYNC_READ, sync_file_fd)) {
+				goto out;
+			}
+		}
+	}
+
+	ok = true;
+
+out:
+	close(sync_file_fd);
+	return ok;
+}
+
+static const struct wlr_drm_format_set *WLR_render_vulkan_renderer_c_vulkan_get_texture_formats(
+		struct wlr_renderer *wlr_renderer, uint32_t buffer_caps) {
+	struct wlr_vk_renderer *renderer = vulkan_get_renderer(wlr_renderer);
+	if (buffer_caps & WLR_BUFFER_CAP_DMABUF) {
+		return &renderer->dev->dmabuf_texture_formats;
+	} else if (buffer_caps & WLR_BUFFER_CAP_DATA_PTR) {
+		return &renderer->dev->shm_texture_formats;
+	} else {
+		return NULL;
+	}
+}
+
+static const struct wlr_drm_format_set *WLR_render_vulkan_renderer_c_vulkan_get_render_formats(
+		struct wlr_renderer *wlr_renderer) {
+	struct wlr_vk_renderer *renderer = vulkan_get_renderer(wlr_renderer);
+	return &renderer->dev->dmabuf_render_formats;
+}
+
+static void WLR_render_vulkan_renderer_c_vulkan_destroy(struct wlr_renderer *wlr_renderer) {
+	struct wlr_vk_renderer *renderer = vulkan_get_renderer(wlr_renderer);
+	struct wlr_vk_device *dev = renderer->dev;
+	if (!dev) {
+		free(renderer);
+		return;
+	}
+
+	VkResult res = vkDeviceWaitIdle(renderer->dev->dev);
+	if (res != VK_SUCCESS) {
+		wlr_vk_error("vkDeviceWaitIdle", res);
+	}
+
+	for (size_t i = 0; i < VULKAN_COMMAND_BUFFERS_CAP; i++) {
+		struct wlr_vk_command_buffer *cb = &renderer->command_buffers[i];
+		if (cb->vk == VK_NULL_HANDLE) {
+			continue;
+		}
+		WLR_render_vulkan_renderer_c_release_command_buffer_resources(cb, renderer);
+		if (cb->binary_semaphore != VK_NULL_HANDLE) {
+			vkDestroySemaphore(renderer->dev->dev, cb->binary_semaphore, NULL);
+		}
+		VkSemaphore *sem_ptr;
+		wl_array_for_each(sem_ptr, &cb->wait_semaphores) {
+			vkDestroySemaphore(renderer->dev->dev, *sem_ptr, NULL);
+		}
+		wl_array_release(&cb->wait_semaphores);
+	}
+
+	// stage.cb automatically freed with command pool
+	struct wlr_vk_stage_buffer *buf, *tmp_buf;
+	wl_list_for_each_safe(buf, tmp_buf, &renderer->stage.buffers, link) {
+		WLR_render_vulkan_renderer_c_stage_buffer_destroy(renderer, buf);
+	}
+
+	struct wlr_vk_texture *tex, *tex_tmp;
+	wl_list_for_each_safe(tex, tex_tmp, &renderer->textures, link) {
+		vulkan_texture_destroy(tex);
+	}
+
+	struct wlr_vk_render_buffer *render_buffer, *render_buffer_tmp;
+	wl_list_for_each_safe(render_buffer, render_buffer_tmp,
+			&renderer->render_buffers, link) {
+		WLR_render_vulkan_renderer_c_destroy_render_buffer(render_buffer);
+	}
+
+	struct wlr_vk_color_transform *color_transform, *color_transform_tmp;
+	wl_list_for_each_safe(color_transform, color_transform_tmp,
+			&renderer->color_transforms, link) {
+		vk_color_transform_destroy(&color_transform->addon);
+	}
+
+	struct wlr_vk_render_format_setup *setup, *tmp_setup;
+	wl_list_for_each_safe(setup, tmp_setup,
+			&renderer->render_format_setups, link) {
+		WLR_render_vulkan_renderer_c_destroy_render_format_setup(renderer, setup);
+	}
+
+	struct wlr_vk_descriptor_pool *pool, *tmp_pool;
+	wl_list_for_each_safe(pool, tmp_pool, &renderer->descriptor_pools, link) {
+		vkDestroyDescriptorPool(dev->dev, pool->pool, NULL);
+		free(pool);
+	}
+	wl_list_for_each_safe(pool, tmp_pool, &renderer->output_descriptor_pools, link) {
+		vkDestroyDescriptorPool(dev->dev, pool->pool, NULL);
+		free(pool);
+	}
+
+	vkDestroyShaderModule(dev->dev, renderer->vert_module, NULL);
+	vkDestroyShaderModule(dev->dev, renderer->tex_frag_module, NULL);
+	vkDestroyShaderModule(dev->dev, renderer->quad_frag_module, NULL);
+	vkDestroyShaderModule(dev->dev, renderer->output_module, NULL);
+
+	struct wlr_vk_pipeline_layout *pipeline_layout, *pipeline_layout_tmp;
+	wl_list_for_each_safe(pipeline_layout, pipeline_layout_tmp,
+			&renderer->pipeline_layouts, link) {
+		vkDestroyPipelineLayout(dev->dev, pipeline_layout->vk, NULL);
+		vkDestroyDescriptorSetLayout(dev->dev, pipeline_layout->ds, NULL);
+		vkDestroySampler(dev->dev, pipeline_layout->sampler, NULL);
+		renderer->dev->api.vkDestroySamplerYcbcrConversionKHR(dev->dev, pipeline_layout->ycbcr.conversion, NULL);
+		free(pipeline_layout);
+	}
+
+	vkDestroyImageView(dev->dev, renderer->dummy3d_image_view, NULL);
+	vkDestroyImage(dev->dev, renderer->dummy3d_image, NULL);
+	vkFreeMemory(dev->dev, renderer->dummy3d_mem, NULL);
+
+	vkDestroySemaphore(dev->dev, renderer->timeline_semaphore, NULL);
+	vkDestroyPipelineLayout(dev->dev, renderer->output_pipe_layout, NULL);
+	vkDestroyDescriptorSetLayout(dev->dev, renderer->output_ds_srgb_layout, NULL);
+	vkDestroyDescriptorSetLayout(dev->dev, renderer->output_ds_lut3d_layout, NULL);
+	vkDestroyCommandPool(dev->dev, renderer->command_pool, NULL);
+	vkDestroySampler(dev->dev, renderer->output_sampler_lut3d, NULL);
+
+	if (renderer->read_pixels_cache.initialized) {
+		vkFreeMemory(dev->dev, renderer->read_pixels_cache.dst_img_memory, NULL);
+		vkDestroyImage(dev->dev, renderer->read_pixels_cache.dst_image, NULL);
+	}
+
+	struct wlr_vk_instance *ini = dev->instance;
+	vulkan_device_destroy(dev);
+	vulkan_instance_destroy(ini);
+	free(renderer);
+}
+
+bool vulkan_read_pixels(struct wlr_vk_renderer *vk_renderer,
+		VkFormat src_format, VkImage src_image,
+		uint32_t drm_format, uint32_t stride,
+		uint32_t width, uint32_t height, uint32_t src_x, uint32_t src_y,
+		uint32_t dst_x, uint32_t dst_y, void *data,
+		struct wlr_drm_syncobj_timeline *wait_timeline, uint64_t wait_point) {
+	VkDevice dev = vk_renderer->dev->dev;
+
+	const struct wlr_pixel_format_info *pixel_format_info = drm_get_pixel_format_info(drm_format);
+	if (!pixel_format_info) {
+		wlr_log(WLR_ERROR, "vulkan_read_pixels: could not find pixel format info "
+				"for DRM format 0x%08x", drm_format);
+		return false;
+	} else if (pixel_format_info_pixels_per_block(pixel_format_info) != 1) {
+		wlr_log(WLR_ERROR, "vulkan_read_pixels: block formats are not supported");
+		return false;
+	}
+
+	const struct wlr_vk_format *wlr_vk_format = vulkan_get_format_from_drm(drm_format);
+	if (!wlr_vk_format) {
+		wlr_log(WLR_ERROR, "vulkan_read_pixels: no vulkan format "
+				"matching drm format 0x%08x available", drm_format);
+		return false;
+	}
+	VkFormat dst_format = wlr_vk_format->vk;
+	VkFormatProperties dst_format_props = {0}, src_format_props = {0};
+	vkGetPhysicalDeviceFormatProperties(vk_renderer->dev->phdev, dst_format, &dst_format_props);
+	vkGetPhysicalDeviceFormatProperties(vk_renderer->dev->phdev, src_format, &src_format_props);
+
+	bool blit_supported = src_format_props.optimalTilingFeatures & VK_FORMAT_FEATURE_BLIT_SRC_BIT &&
+		dst_format_props.linearTilingFeatures & VK_FORMAT_FEATURE_BLIT_DST_BIT;
+	if (!blit_supported && src_format != dst_format) {
+		wlr_log(WLR_ERROR, "vulkan_read_pixels: blit unsupported and no manual "
+					"conversion available from src to dst format.");
+		return false;
+	}
+
+	VkResult res;
+	VkImage dst_image;
+	VkDeviceMemory dst_img_memory;
+	bool use_cached = vk_renderer->read_pixels_cache.initialized &&
+		vk_renderer->read_pixels_cache.drm_format == drm_format &&
+		vk_renderer->read_pixels_cache.width == width &&
+		vk_renderer->read_pixels_cache.height == height;
+
+	if (use_cached) {
+		dst_image = vk_renderer->read_pixels_cache.dst_image;
+		dst_img_memory = vk_renderer->read_pixels_cache.dst_img_memory;
+	} else {
+		VkImageCreateInfo image_create_info = {
+			.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+			.imageType = VK_IMAGE_TYPE_2D,
+			.format = dst_format,
+			.extent.width = width,
+			.extent.height = height,
+			.extent.depth = 1,
+			.arrayLayers = 1,
+			.mipLevels = 1,
+			.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+			.samples = VK_SAMPLE_COUNT_1_BIT,
+			.tiling = VK_IMAGE_TILING_LINEAR,
+			.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT
+		};
+		res = vkCreateImage(dev, &image_create_info, NULL, &dst_image);
+		if (res != VK_SUCCESS) {
+			wlr_vk_error("vkCreateImage", res);
+			return false;
+		}
+
+		VkMemoryRequirements mem_reqs;
+		vkGetImageMemoryRequirements(dev, dst_image, &mem_reqs);
+
+		int mem_type = vulkan_find_mem_type(vk_renderer->dev,
+				VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+				VK_MEMORY_PROPERTY_HOST_CACHED_BIT,
+				mem_reqs.memoryTypeBits);
+		if (mem_type < 0) {
+			wlr_log(WLR_ERROR, "vulkan_read_pixels: could not find adequate memory type");
+			goto destroy_image;
+		}
+
+		VkMemoryAllocateInfo mem_alloc_info = {
+			.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
+		};
+		mem_alloc_info.allocationSize = mem_reqs.size;
+		mem_alloc_info.memoryTypeIndex = mem_type;
+
+		res = vkAllocateMemory(dev, &mem_alloc_info, NULL, &dst_img_memory);
+		if (res != VK_SUCCESS) {
+			wlr_vk_error("vkAllocateMemory", res);
+			goto destroy_image;
+		}
+		res = vkBindImageMemory(dev, dst_image, dst_img_memory, 0);
+		if (res != VK_SUCCESS) {
+			wlr_vk_error("vkBindImageMemory", res);
+			goto free_memory;
+		}
+
+		if (vk_renderer->read_pixels_cache.initialized) {
+			vkFreeMemory(dev, vk_renderer->read_pixels_cache.dst_img_memory, NULL);
+			vkDestroyImage(dev, vk_renderer->read_pixels_cache.dst_image, NULL);
+		}
+		vk_renderer->read_pixels_cache.initialized = true;
+		vk_renderer->read_pixels_cache.drm_format = drm_format;
+		vk_renderer->read_pixels_cache.dst_image = dst_image;
+		vk_renderer->read_pixels_cache.dst_img_memory = dst_img_memory;
+		vk_renderer->read_pixels_cache.width = width;
+		vk_renderer->read_pixels_cache.height = height;
+	}
+
+	VkCommandBuffer cb = vulkan_record_stage_cb(vk_renderer);
+	if (cb == VK_NULL_HANDLE) {
+		return false;
+	}
+
+	vulkan_change_layout(cb, dst_image,
+			VK_IMAGE_LAYOUT_UNDEFINED,
+			VK_PIPELINE_STAGE_TRANSFER_BIT,
+			0,
+			VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+			VK_PIPELINE_STAGE_TRANSFER_BIT,
+			VK_ACCESS_TRANSFER_WRITE_BIT);
+	vulkan_change_layout(cb, src_image,
+			VK_IMAGE_LAYOUT_GENERAL,
+			VK_PIPELINE_STAGE_TRANSFER_BIT,
+			VK_ACCESS_MEMORY_READ_BIT,
+			VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+			VK_PIPELINE_STAGE_TRANSFER_BIT,
+			VK_ACCESS_TRANSFER_READ_BIT);
+
+	if (blit_supported) {
+		VkImageBlit image_blit_region = {
+			.srcSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+			.srcSubresource.layerCount = 1,
+			.srcOffsets[0] = {
+				.x = src_x,
+				.y = src_y,
+				.z = 0,
+			},
+			.srcOffsets[1] = {
+				.x = src_x + width,
+				.y = src_y + height,
+				.z = 1,
+			},
+			.dstSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+			.dstSubresource.layerCount = 1,
+			.dstOffsets[1] = {
+				.x = width,
+				.y = height,
+				.z = 1,
+			}
+		};
+		vkCmdBlitImage(cb, src_image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+				dst_image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+				1, &image_blit_region, VK_FILTER_NEAREST);
+	} else {
+		wlr_log(WLR_DEBUG, "vulkan_read_pixels: blit unsupported, falling back to vkCmdCopyImage.");
+		VkImageCopy image_region = {
+			.srcSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+			.srcSubresource.layerCount = 1,
+			.srcOffset = {
+				.x = src_x,
+				.y = src_y,
+			},
+			.dstSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+			.dstSubresource.layerCount = 1,
+			.extent = {
+				.width = width,
+				.height = height,
+				.depth = 1,
+			}
+		};
+		vkCmdCopyImage(cb, src_image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+				dst_image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &image_region);
+	}
+
+	vulkan_change_layout(cb, dst_image,
+			VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+			VK_PIPELINE_STAGE_TRANSFER_BIT,
+			VK_ACCESS_TRANSFER_WRITE_BIT,
+			VK_IMAGE_LAYOUT_GENERAL,
+			VK_PIPELINE_STAGE_TRANSFER_BIT,
+			0);
+	vulkan_change_layout(cb, src_image,
+			VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+			VK_PIPELINE_STAGE_TRANSFER_BIT,
+			VK_ACCESS_TRANSFER_READ_BIT,
+			VK_IMAGE_LAYOUT_GENERAL,
+			VK_PIPELINE_STAGE_TRANSFER_BIT,
+			VK_ACCESS_MEMORY_READ_BIT);
+
+	int wait_sync_file_fd = -1;
+	if (wait_timeline != NULL) {
+		wait_sync_file_fd = wlr_drm_syncobj_timeline_export_sync_file(wait_timeline, wait_point);
+		if (wait_sync_file_fd < 0) {
+			wlr_log(WLR_ERROR, "Failed to export wait timeline point as sync_file");
+			return false;
+		}
+	}
+
+	if (!vulkan_submit_stage_wait(vk_renderer, wait_sync_file_fd)) {
+		close(wait_sync_file_fd);
+		return false;
+	}
+
+	VkImageSubresource img_sub_res = {
+		.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+		.arrayLayer = 0,
+		.mipLevel = 0
+	};
+	VkSubresourceLayout img_sub_layout;
+	vkGetImageSubresourceLayout(dev, dst_image, &img_sub_res, &img_sub_layout);
+
+	void *v;
+	res = vkMapMemory(dev, dst_img_memory, 0, VK_WHOLE_SIZE, 0, &v);
+	if (res != VK_SUCCESS) {
+		wlr_vk_error("vkMapMemory", res);
+		return false;
+	}
+
+	VkMappedMemoryRange mem_range = {
+		.sType = VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE,
+		.memory = dst_img_memory,
+		.offset = 0,
+		.size = VK_WHOLE_SIZE,
+	};
+	res = vkInvalidateMappedMemoryRanges(dev, 1, &mem_range);
+	if (res != VK_SUCCESS) {
+		wlr_vk_error("vkInvalidateMappedMemoryRanges", res);
+		vkUnmapMemory(dev, dst_img_memory);
+		return false;
+	}
+
+	const char *d = (const char *)v + img_sub_layout.offset;
+	unsigned char *p = (unsigned char *)data + dst_y * stride;
+	uint32_t bytes_per_pixel = pixel_format_info->bytes_per_block;
+	uint32_t pack_stride = img_sub_layout.rowPitch;
+	if (pack_stride == stride && dst_x == 0) {
+		memcpy(p, d, height * stride);
+	} else {
+		for (size_t i = 0; i < height; ++i) {
+			memcpy(p + i * stride + dst_x * bytes_per_pixel, d + i * pack_stride, width * bytes_per_pixel);
+		}
+	}
+
+	vkUnmapMemory(dev, dst_img_memory);
+	// Don't need to free anything else, since memory and image are cached
+	return true;
+
+free_memory:
+	vkFreeMemory(dev, dst_img_memory, NULL);
+destroy_image:
+	vkDestroyImage(dev, dst_image, NULL);
+
+	return false;
+}
+
+static int WLR_render_vulkan_renderer_c_vulkan_get_drm_fd(struct wlr_renderer *wlr_renderer) {
+	struct wlr_vk_renderer *renderer = vulkan_get_renderer(wlr_renderer);
+	return renderer->dev->drm_fd;
+}
+
+static struct wlr_render_pass *WLR_render_vulkan_renderer_c_vulkan_begin_buffer_pass(struct wlr_renderer *wlr_renderer,
+		struct wlr_buffer *buffer, const struct wlr_buffer_pass_options *options) {
+	struct wlr_vk_renderer *renderer = vulkan_get_renderer(wlr_renderer);
+
+	struct wlr_vk_render_buffer *render_buffer = WLR_render_vulkan_renderer_c_get_render_buffer(renderer, buffer);
+	if (!render_buffer) {
+		render_buffer = WLR_render_vulkan_renderer_c_create_render_buffer(renderer, buffer);
+		if (!render_buffer) {
+			return NULL;
+		}
+	}
+
+	struct wlr_vk_render_pass *render_pass = vulkan_begin_render_pass(
+		renderer, render_buffer, options);
+	if (render_pass == NULL) {
+		return NULL;
+	}
+	return &render_pass->base;
+}
+
+static const struct wlr_render_timer_impl WLR_render_vulkan_renderer_c_render_timer_impl;
+
+static struct wlr_render_timer *WLR_render_vulkan_renderer_c_vulkan_render_timer_create(
+		struct wlr_renderer *wlr_renderer) {
+	struct wlr_vk_renderer *renderer = vulkan_get_renderer(wlr_renderer);
+	if (renderer->dev->timestamp_valid_bits == 0) {
+		wlr_log(WLR_ERROR, "Failed to create render timer: "
+			"timestamp queries not supported by queue family");
+		return NULL;
+	}
+
+	struct wlr_vk_render_timer *timer = calloc(1, sizeof(*timer));
+	if (!timer) {
+		wlr_log_errno(WLR_ERROR, "Allocation failed");
+		return NULL;
+	}
+
+	VkQueryPoolCreateInfo pool_info = {
+		.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO,
+		.queryType = VK_QUERY_TYPE_TIMESTAMP,
+		.queryCount = 2,
+	};
+	VkResult res = vkCreateQueryPool(renderer->dev->dev, &pool_info,
+		NULL, &timer->query_pool);
+	if (res != VK_SUCCESS) {
+		wlr_vk_error("vkCreateQueryPool", res);
+		free(timer);
+		return NULL;
+	}
+
+	timer->base.impl = &WLR_render_vulkan_renderer_c_render_timer_impl;
+	timer->renderer = renderer;
+	return &timer->base;
+}
+
+static int WLR_render_vulkan_renderer_c_vulkan_render_timer_get_duration_ns(
+		struct wlr_render_timer *wlr_timer) {
+	struct wlr_vk_render_timer *timer =
+		wl_container_of(wlr_timer, timer, base);
+	struct wlr_vk_renderer *renderer = timer->renderer;
+
+	// Layout: [ timestamp1, avail1, timestamp2, avail2 ]
+	uint64_t data[4] = {0};
+	VkResult res = vkGetQueryPoolResults(renderer->dev->dev,
+		timer->query_pool, 0, 2, sizeof(data), data,
+		2 * sizeof(uint64_t),
+		VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT);
+	if (res == VK_NOT_READY || data[1] == 0 || data[3] == 0) {
+		wlr_log(WLR_ERROR, "Failed to get render duration: "
+			"timestamp query results not yet ready");
+		return -1;
+	}
+	if (res != VK_SUCCESS) {
+		wlr_vk_error("vkGetQueryPoolResults", res);
+		return -1;
+	}
+
+	uint64_t ticks = data[2] - data[0];
+	return (int)(ticks * renderer->dev->timestamp_period);
+}
+
+static void WLR_render_vulkan_renderer_c_vulkan_render_timer_destroy(
+		struct wlr_render_timer *wlr_timer) {
+	struct wlr_vk_render_timer *timer =
+		wl_container_of(wlr_timer, timer, base);
+	vkDestroyQueryPool(timer->renderer->dev->dev, timer->query_pool, NULL);
+	free(timer);
+}
+
+static const struct wlr_render_timer_impl WLR_render_vulkan_renderer_c_render_timer_impl = {
+	.get_duration_ns = WLR_render_vulkan_renderer_c_vulkan_render_timer_get_duration_ns,
+	.destroy = WLR_render_vulkan_renderer_c_vulkan_render_timer_destroy,
+};
+
+static const struct wlr_renderer_impl WLR_render_vulkan_renderer_c_renderer_impl = {
+	.get_texture_formats = WLR_render_vulkan_renderer_c_vulkan_get_texture_formats,
+	.get_render_formats = WLR_render_vulkan_renderer_c_vulkan_get_render_formats,
+	.destroy = WLR_render_vulkan_renderer_c_vulkan_destroy,
+	.get_drm_fd = WLR_render_vulkan_renderer_c_vulkan_get_drm_fd,
+	.texture_from_buffer = vulkan_texture_from_buffer,
+	.begin_buffer_pass = WLR_render_vulkan_renderer_c_vulkan_begin_buffer_pass,
+	.render_timer_create = WLR_render_vulkan_renderer_c_vulkan_render_timer_create,
+};
+
+// Initializes the VkDescriptorSetLayout and VkPipelineLayout needed
+// for the texture rendering pipeline using the given VkSampler.
+static bool WLR_render_vulkan_renderer_c_init_tex_layouts(struct wlr_vk_renderer *renderer,
+		VkSampler tex_sampler, VkDescriptorSetLayout *out_ds_layout,
+		VkPipelineLayout *out_pipe_layout) {
+	VkResult res;
+	VkDevice dev = renderer->dev->dev;
+
+	VkDescriptorSetLayoutBinding ds_binding = {
+		.binding = 0,
+		.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+		.descriptorCount = 1,
+		.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT,
+		.pImmutableSamplers = &tex_sampler,
+	};
+
+	VkDescriptorSetLayoutCreateInfo ds_info = {
+		.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+		.bindingCount = 1,
+		.pBindings = &ds_binding,
+	};
+
+	res = vkCreateDescriptorSetLayout(dev, &ds_info, NULL, out_ds_layout);
+	if (res != VK_SUCCESS) {
+		wlr_vk_error("vkCreateDescriptorSetLayout", res);
+		return false;
+	}
+
+	static_assert(sizeof(struct wlr_vk_vert_pcr_data) +
+		sizeof(struct wlr_vk_frag_texture_pcr_data) < 128,
+		"Expected to need <= 128 bytes of push constants");
+
+	VkPushConstantRange pc_ranges[] = {
+		{
+			.size = sizeof(struct wlr_vk_vert_pcr_data),
+			.stageFlags = VK_SHADER_STAGE_VERTEX_BIT,
+		},
+		{
+			.offset = pc_ranges[0].size,
+			.size = sizeof(struct wlr_vk_frag_texture_pcr_data),
+			.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT,
+		},
+	};
+
+	VkPipelineLayoutCreateInfo pl_info = {
+		.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
+		.setLayoutCount = 1,
+		.pSetLayouts = out_ds_layout,
+		.pushConstantRangeCount = sizeof(pc_ranges) / sizeof(pc_ranges[0]),
+		.pPushConstantRanges = pc_ranges,
+	};
+
+	res = vkCreatePipelineLayout(dev, &pl_info, NULL, out_pipe_layout);
+	if (res != VK_SUCCESS) {
+		wlr_vk_error("vkCreatePipelineLayout", res);
+		return false;
+	}
+
+	return true;
+}
+
+static bool WLR_render_vulkan_renderer_c_init_blend_to_output_layouts(struct wlr_vk_renderer *renderer) {
+	VkResult res;
+	VkDevice dev = renderer->dev->dev;
+
+	VkDescriptorSetLayoutBinding ds_binding_input = {
+		.binding = 0,
+		.descriptorType = VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT,
+		.descriptorCount = 1,
+		.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT,
+		.pImmutableSamplers = NULL,
+	};
+
+	VkDescriptorSetLayoutCreateInfo ds_info = {
+		.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+		.bindingCount = 1,
+		.pBindings = &ds_binding_input,
+	};
+
+	res = vkCreateDescriptorSetLayout(dev, &ds_info, NULL, &renderer->output_ds_srgb_layout);
+	if (res != VK_SUCCESS) {
+		wlr_vk_error("vkCreateDescriptorSetLayout", res);
+		return false;
+	}
+
+	VkSamplerCreateInfo sampler_create_info = {
+		.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
+		.magFilter = VK_FILTER_LINEAR,
+		.minFilter = VK_FILTER_LINEAR,
+		.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST,
+		.addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+		.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+		.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+		.minLod = 0.f,
+		.maxLod = 0.25f,
+	};
+
+	res = vkCreateSampler(renderer->dev->dev, &sampler_create_info, NULL,
+		&renderer->output_sampler_lut3d);
+	if (res != VK_SUCCESS) {
+		wlr_vk_error("vkCreateSampler", res);
+		return false;
+	}
+
+	VkDescriptorSetLayoutBinding ds_binding_lut3d = {
+		.binding = 0,
+		.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+		.descriptorCount = 1,
+		.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT,
+		.pImmutableSamplers = &renderer->output_sampler_lut3d,
+	};
+
+	VkDescriptorSetLayoutCreateInfo ds_lut3d_info = {
+		.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+		.bindingCount = 1,
+		.pBindings = &ds_binding_lut3d,
+	};
+
+	res = vkCreateDescriptorSetLayout(dev, &ds_lut3d_info, NULL,
+		&renderer->output_ds_lut3d_layout);
+	if (res != VK_SUCCESS) {
+		wlr_vk_error("vkCreateDescriptorSetLayout", res);
+		return false;
+	}
+
+	static_assert(sizeof(struct wlr_vk_vert_pcr_data) +
+		sizeof(struct wlr_vk_frag_output_pcr_data) < 128,
+		"Expected to need <= 128 bytes of push constants");
+
+	// pipeline layout -- standard vertex uniforms, no shader uniforms
+	VkPushConstantRange pc_ranges[] = {
+		{
+			.offset = 0,
+			.size = sizeof(struct wlr_vk_vert_pcr_data),
+			.stageFlags = VK_SHADER_STAGE_VERTEX_BIT,
+		},
+		{
+			.offset = sizeof(struct wlr_vk_vert_pcr_data),
+			.size = sizeof(struct wlr_vk_frag_output_pcr_data),
+			.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT,
+		},
+	};
+
+	VkDescriptorSetLayout out_ds_layouts[] = {
+		renderer->output_ds_srgb_layout,
+		renderer->output_ds_lut3d_layout,
+	};
+
+	VkPipelineLayoutCreateInfo pl_info = {
+		.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
+		.setLayoutCount = sizeof(out_ds_layouts) / sizeof(out_ds_layouts[0]),
+		.pSetLayouts = out_ds_layouts,
+		.pushConstantRangeCount = sizeof(pc_ranges) / sizeof(pc_ranges[0]),
+		.pPushConstantRanges = pc_ranges,
+	};
+
+	res = vkCreatePipelineLayout(dev, &pl_info, NULL, &renderer->output_pipe_layout);
+	if (res != VK_SUCCESS) {
+		wlr_vk_error("vkCreatePipelineLayout", res);
+		return false;
+	}
+
+	return true;
+}
+
+static bool WLR_render_vulkan_renderer_c_pipeline_layout_key_equals(
+		const struct wlr_vk_pipeline_layout_key *a,
+		const struct wlr_vk_pipeline_layout_key *b) {
+	assert(!a->ycbcr.format || vulkan_format_is_ycbcr(a->ycbcr.format));
+	assert(!b->ycbcr.format || vulkan_format_is_ycbcr(b->ycbcr.format));
+
+	if (a->filter_mode != b->filter_mode) {
+		return false;
+	}
+
+	if (a->ycbcr.format != b->ycbcr.format ||
+			a->ycbcr.encoding != b->ycbcr.encoding ||
+			a->ycbcr.range != b->ycbcr.range) {
+		return false;
+	}
+
+	return true;
+}
+
+static bool WLR_render_vulkan_renderer_c_pipeline_key_equals(const struct wlr_vk_pipeline_key *a,
+		const struct wlr_vk_pipeline_key *b) {
+	if (!WLR_render_vulkan_renderer_c_pipeline_layout_key_equals(&a->layout, &b->layout)) {
+		return false;
+	}
+
+	if (a->blend_mode != b->blend_mode) {
+		return false;
+	}
+
+	if (a->source != b->source) {
+		return false;
+	}
+
+	if (a->source == WLR_VK_SHADER_SOURCE_TEXTURE &&
+			a->texture_transform != b->texture_transform) {
+		return false;
+	}
+
+	return true;
+}
+
+static const VkVertexInputBindingDescription WLR_render_vulkan_renderer_c_instance_vert_binding = {
+	.binding = 0,
+	.stride = sizeof(float) * 4,
+	.inputRate = VK_VERTEX_INPUT_RATE_INSTANCE,
+};
+static const VkVertexInputAttributeDescription WLR_render_vulkan_renderer_c_instance_vert_attr = {
+	.location = 0,
+	.binding = 0,
+	.format = VK_FORMAT_R32G32B32A32_SFLOAT,
+	.offset = 0,
+};
+static const VkPipelineVertexInputStateCreateInfo WLR_render_vulkan_renderer_c_instance_vert_input = {
+	.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
+	.vertexBindingDescriptionCount = 1,
+	.pVertexBindingDescriptions = &WLR_render_vulkan_renderer_c_instance_vert_binding,
+	.vertexAttributeDescriptionCount = 1,
+	.pVertexAttributeDescriptions = &WLR_render_vulkan_renderer_c_instance_vert_attr,
+};
+
+// Initializes the pipeline for rendering textures and using the given
+// VkRenderPass and VkPipelineLayout.
+struct wlr_vk_pipeline *setup_get_or_create_pipeline(
+		struct wlr_vk_render_format_setup *setup,
+		const struct wlr_vk_pipeline_key *key) {
+	struct wlr_vk_pipeline *pipeline;
+	wl_list_for_each(pipeline, &setup->pipelines, link) {
+		if (WLR_render_vulkan_renderer_c_pipeline_key_equals(&pipeline->key, key)) {
+			return pipeline;
+		}
+	}
+
+	struct wlr_vk_renderer *renderer = setup->renderer;
+
+	struct wlr_vk_pipeline_layout *pipeline_layout = get_or_create_pipeline_layout(
+		renderer, &key->layout);
+	if (!pipeline_layout) {
+		return NULL;
+	}
+
+	pipeline = calloc(1, sizeof(*pipeline));
+	if (!pipeline) {
+		return NULL;
+	}
+
+	pipeline->setup = setup;
+	pipeline->key = *key;
+	pipeline->layout = pipeline_layout;
+
+	VkResult res;
+	VkDevice dev = renderer->dev->dev;
+
+	uint32_t color_transform_type = key->texture_transform;
+
+	VkSpecializationMapEntry spec_entry = {
+		.constantID = 0,
+		.offset = 0,
+		.size = sizeof(uint32_t),
+	};
+
+	VkSpecializationInfo specialization = {
+		.mapEntryCount = 1,
+		.pMapEntries = &spec_entry,
+		.dataSize = sizeof(uint32_t),
+		.pData = &color_transform_type,
+	};
+
+	VkPipelineShaderStageCreateInfo stages[2];
+	stages[0] = (VkPipelineShaderStageCreateInfo) {
+		.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+		.stage = VK_SHADER_STAGE_VERTEX_BIT,
+		.module = renderer->vert_module,
+		.pName = "main",
+	};
+
+	switch (key->source) {
+	case WLR_VK_SHADER_SOURCE_SINGLE_COLOR:
+		stages[1] = (VkPipelineShaderStageCreateInfo) {
+			.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+			.stage = VK_SHADER_STAGE_FRAGMENT_BIT,
+			.module = renderer->quad_frag_module,
+			.pName = "main",
+		};
+		break;
+	case WLR_VK_SHADER_SOURCE_TEXTURE:
+		stages[1] = (VkPipelineShaderStageCreateInfo) {
+			.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+			.stage = VK_SHADER_STAGE_FRAGMENT_BIT,
+			.module = renderer->tex_frag_module,
+			.pName = "main",
+			.pSpecializationInfo = &specialization,
+		};
+		break;
+	}
+
+	VkPipelineInputAssemblyStateCreateInfo assembly = {
+		.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
+		.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_FAN,
+	};
+
+	VkPipelineRasterizationStateCreateInfo rasterization = {
+		.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
+		.polygonMode = VK_POLYGON_MODE_FILL,
+		.cullMode = VK_CULL_MODE_NONE,
+		.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE,
+		.lineWidth = 1.f,
+	};
+
+	VkPipelineColorBlendAttachmentState blend_attachment = {
+		.blendEnable = key->blend_mode == WLR_RENDER_BLEND_MODE_PREMULTIPLIED,
+		// we generally work with pre-multiplied alpha
+		.srcColorBlendFactor = VK_BLEND_FACTOR_ONE,
+		.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
+		.colorBlendOp = VK_BLEND_OP_ADD,
+		.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE,
+		.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
+		.alphaBlendOp = VK_BLEND_OP_ADD,
+		.colorWriteMask =
+			VK_COLOR_COMPONENT_R_BIT |
+			VK_COLOR_COMPONENT_G_BIT |
+			VK_COLOR_COMPONENT_B_BIT |
+			VK_COLOR_COMPONENT_A_BIT,
+	};
+
+	VkPipelineColorBlendStateCreateInfo blend = {
+		.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
+		.attachmentCount = 1,
+		.pAttachments = &blend_attachment,
+	};
+
+	VkPipelineMultisampleStateCreateInfo multisample = {
+		.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
+		.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT,
+	};
+
+	VkPipelineViewportStateCreateInfo viewport = {
+		.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO,
+		.viewportCount = 1,
+		.scissorCount = 1,
+	};
+
+	VkDynamicState dyn_states[] = {
+		VK_DYNAMIC_STATE_VIEWPORT,
+		VK_DYNAMIC_STATE_SCISSOR,
+	};
+	VkPipelineDynamicStateCreateInfo dynamic = {
+		.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO,
+		.pDynamicStates = dyn_states,
+		.dynamicStateCount = sizeof(dyn_states) / sizeof(dyn_states[0]),
+	};
+
+	VkGraphicsPipelineCreateInfo pinfo = {
+		.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+		.layout = pipeline_layout->vk,
+		.renderPass = setup->render_pass,
+		.subpass = 0,
+		.stageCount = sizeof(stages) / sizeof(stages[0]),
+		.pStages = stages,
+
+		.pInputAssemblyState = &assembly,
+		.pRasterizationState = &rasterization,
+		.pColorBlendState = &blend,
+		.pMultisampleState = &multisample,
+		.pViewportState = &viewport,
+		.pDynamicState = &dynamic,
+		.pVertexInputState = &WLR_render_vulkan_renderer_c_instance_vert_input,
+	};
+
+	VkPipelineCache cache = VK_NULL_HANDLE;
+	res = vkCreateGraphicsPipelines(dev, cache, 1, &pinfo, NULL, &pipeline->vk);
+	if (res != VK_SUCCESS) {
+		wlr_vk_error("failed to create vulkan pipelines:", res);
+		free(pipeline);
+		return NULL;
+	}
+
+	wl_list_insert(&setup->pipelines, &pipeline->link);
+	return pipeline;
+}
+
+static bool WLR_render_vulkan_renderer_c_init_blend_to_output_pipeline(struct wlr_vk_renderer *renderer,
+		VkRenderPass rp, VkPipelineLayout pipe_layout, VkPipeline *pipe,
+		enum wlr_vk_output_transform transform) {
+	VkResult res;
+	VkDevice dev = renderer->dev->dev;
+
+	uint32_t output_transform_type = transform;
+	VkSpecializationMapEntry spec_entry = {
+		.constantID = 0,
+		.offset = 0,
+		.size = sizeof(uint32_t),
+	};
+	VkSpecializationInfo specialization = {
+		.mapEntryCount = 1,
+		.pMapEntries = &spec_entry,
+		.dataSize = sizeof(uint32_t),
+		.pData = &output_transform_type,
+	};
+
+	VkPipelineShaderStageCreateInfo tex_stages[] = {
+		{
+			.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+			.stage = VK_SHADER_STAGE_VERTEX_BIT,
+			.module = renderer->vert_module,
+			.pName = "main",
+		},
+		{
+			.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+			.stage = VK_SHADER_STAGE_FRAGMENT_BIT,
+			.module = renderer->output_module,
+			.pName = "main",
+			.pSpecializationInfo = &specialization,
+		},
+	};
+
+	VkPipelineInputAssemblyStateCreateInfo assembly = {
+		.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
+		.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_FAN,
+	};
+
+	VkPipelineRasterizationStateCreateInfo rasterization = {
+		.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
+		.polygonMode = VK_POLYGON_MODE_FILL,
+		.cullMode = VK_CULL_MODE_NONE,
+		.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE,
+		.lineWidth = 1.f,
+	};
+
+	VkPipelineColorBlendAttachmentState blend_attachment = {
+		.blendEnable = false,
+		.colorWriteMask =
+			VK_COLOR_COMPONENT_R_BIT |
+			VK_COLOR_COMPONENT_G_BIT |
+			VK_COLOR_COMPONENT_B_BIT |
+			VK_COLOR_COMPONENT_A_BIT,
+	};
+
+	VkPipelineColorBlendStateCreateInfo blend = {
+		.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
+		.attachmentCount = 1,
+		.pAttachments = &blend_attachment,
+	};
+
+	VkPipelineMultisampleStateCreateInfo multisample = {
+		.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
+		.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT,
+	};
+
+	VkPipelineViewportStateCreateInfo viewport = {
+		.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO,
+		.viewportCount = 1,
+		.scissorCount = 1,
+	};
+
+	VkDynamicState dyn_states[] = {
+		VK_DYNAMIC_STATE_VIEWPORT,
+		VK_DYNAMIC_STATE_SCISSOR,
+	};
+	VkPipelineDynamicStateCreateInfo dynamic = {
+		.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO,
+		.pDynamicStates = dyn_states,
+		.dynamicStateCount = sizeof(dyn_states) / sizeof(dyn_states[0]),
+	};
+
+	VkGraphicsPipelineCreateInfo pinfo = {
+		.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+		.pNext = NULL,
+		.layout = pipe_layout,
+		.renderPass = rp,
+		.subpass = 1, // second subpass!
+		.stageCount = sizeof(tex_stages) / sizeof(tex_stages[0]),
+		.pStages = tex_stages,
+		.pInputAssemblyState = &assembly,
+		.pRasterizationState = &rasterization,
+		.pColorBlendState = &blend,
+		.pMultisampleState = &multisample,
+		.pViewportState = &viewport,
+		.pDynamicState = &dynamic,
+		.pVertexInputState = &WLR_render_vulkan_renderer_c_instance_vert_input,
+	};
+
+	VkPipelineCache cache = VK_NULL_HANDLE;
+	res = vkCreateGraphicsPipelines(dev, cache, 1, &pinfo, NULL, pipe);
+	if (res != VK_SUCCESS) {
+		wlr_vk_error("failed to create vulkan pipelines:", res);
+		return false;
+	}
+
+	return true;
+}
+
+static VkSamplerYcbcrModelConversion WLR_render_vulkan_renderer_c_ycbcr_model_from_wlr(enum wlr_color_encoding encoding) {
+	switch (encoding) {
+	case WLR_COLOR_ENCODING_NONE:
+		abort(); // must be explicit
+	case WLR_COLOR_ENCODING_BT601:
+		return VK_SAMPLER_YCBCR_MODEL_CONVERSION_YCBCR_601;
+	case WLR_COLOR_ENCODING_BT709:
+		return VK_SAMPLER_YCBCR_MODEL_CONVERSION_YCBCR_709;
+	case WLR_COLOR_ENCODING_BT2020:
+		return VK_SAMPLER_YCBCR_MODEL_CONVERSION_YCBCR_2020;
+	default:
+		abort(); // unsupported
+	}
+}
+
+static VkSamplerYcbcrRange WLR_render_vulkan_renderer_c_ycbcr_range_from_wlr(enum wlr_color_range range) {
+	switch (range) {
+	case WLR_COLOR_RANGE_NONE:
+		abort(); // must be explicit
+	case WLR_COLOR_RANGE_LIMITED:
+		return VK_SAMPLER_YCBCR_RANGE_ITU_NARROW;
+	case WLR_COLOR_RANGE_FULL:
+		return VK_SAMPLER_YCBCR_RANGE_ITU_FULL;
+	}
+	abort(); // unreachable
+}
+
+struct wlr_vk_pipeline_layout *get_or_create_pipeline_layout(
+		struct wlr_vk_renderer *renderer,
+		const struct wlr_vk_pipeline_layout_key *key) {
+	struct wlr_vk_pipeline_layout *pipeline_layout;
+	wl_list_for_each(pipeline_layout, &renderer->pipeline_layouts, link) {
+		if (WLR_render_vulkan_renderer_c_pipeline_layout_key_equals(&pipeline_layout->key, key)) {
+			return pipeline_layout;
+		}
+	}
+
+	pipeline_layout = calloc(1, sizeof(*pipeline_layout));
+	if (!pipeline_layout) {
+		return NULL;
+	}
+
+	pipeline_layout->key = *key;
+
+	VkResult res;
+	VkFilter filter = VK_FILTER_LINEAR;
+	switch (key->filter_mode) {
+	case WLR_SCALE_FILTER_BILINEAR:
+		filter = VK_FILTER_LINEAR;
+		break;
+	case WLR_SCALE_FILTER_NEAREST:
+		filter = VK_FILTER_NEAREST;
+		break;
+	}
+
+	VkSamplerYcbcrConversionInfo conversion_info;
+	VkSamplerCreateInfo sampler_create_info = {
+		.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
+		.magFilter = filter,
+		.minFilter = filter,
+		.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST,
+		.addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+		.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+		.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+		.minLod = 0.f,
+		.maxLod = 0.25f,
+	};
+
+	if (key->ycbcr.format) {
+		VkSamplerYcbcrConversionCreateInfo conversion_create_info = {
+			.sType = VK_STRUCTURE_TYPE_SAMPLER_YCBCR_CONVERSION_CREATE_INFO,
+			.format = key->ycbcr.format->vk,
+			.ycbcrModel = WLR_render_vulkan_renderer_c_ycbcr_model_from_wlr(key->ycbcr.encoding),
+			.ycbcrRange = WLR_render_vulkan_renderer_c_ycbcr_range_from_wlr(key->ycbcr.range),
+			.xChromaOffset = VK_CHROMA_LOCATION_MIDPOINT,
+			.yChromaOffset = VK_CHROMA_LOCATION_MIDPOINT,
+			.chromaFilter = VK_FILTER_LINEAR,
+		};
+		res = renderer->dev->api.vkCreateSamplerYcbcrConversionKHR(renderer->dev->dev,
+			&conversion_create_info, NULL, &pipeline_layout->ycbcr.conversion);
+		if (res != VK_SUCCESS) {
+			wlr_vk_error("vkCreateSamplerYcbcrConversionKHR", res);
+			free(pipeline_layout);
+			return NULL;
+		}
+
+		conversion_info = (VkSamplerYcbcrConversionInfo){
+			.sType = VK_STRUCTURE_TYPE_SAMPLER_YCBCR_CONVERSION_INFO,
+			.conversion = pipeline_layout->ycbcr.conversion,
+		};
+		sampler_create_info.pNext = &conversion_info;
+	} else {
+		assert(key->ycbcr.encoding == WLR_COLOR_ENCODING_NONE || key->ycbcr.encoding == WLR_COLOR_ENCODING_IDENTITY);
+		assert(key->ycbcr.range == WLR_COLOR_RANGE_NONE || key->ycbcr.range == WLR_COLOR_RANGE_FULL);
+	}
+
+	res = vkCreateSampler(renderer->dev->dev, &sampler_create_info, NULL, &pipeline_layout->sampler);
+	if (res != VK_SUCCESS) {
+		wlr_vk_error("vkCreateSampler", res);
+		free(pipeline_layout);
+		return NULL;
+	}
+
+	if (!WLR_render_vulkan_renderer_c_init_tex_layouts(renderer, pipeline_layout->sampler, &pipeline_layout->ds, &pipeline_layout->vk)) {
+		free(pipeline_layout);
+		return NULL;
+	}
+
+	wl_list_insert(&renderer->pipeline_layouts, &pipeline_layout->link);
+	return pipeline_layout;
+}
+
+
+/* The fragment shader for the blend->image subpass can be configured to either
+ * use or not a sampler3d lookup table; however, even if the shader does not use
+ * the sampler, a valid descriptor set should be bound. Create that here, linked to
+ * a 1x1x1 image.
+ */
+static bool WLR_render_vulkan_renderer_c_init_dummy_images(struct wlr_vk_renderer *renderer) {
+	VkResult res;
+	VkDevice dev = renderer->dev->dev;
+
+	VkFormat format = VK_FORMAT_R32G32B32A32_SFLOAT;
+
+	VkImageCreateInfo img_info = {
+		.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+		.imageType = VK_IMAGE_TYPE_3D,
+		.format = format,
+		.mipLevels = 1,
+		.arrayLayers = 1,
+		.samples = VK_SAMPLE_COUNT_1_BIT,
+		.sharingMode = VK_SHARING_MODE_EXCLUSIVE,
+		.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+		.extent = (VkExtent3D) { 1, 1, 1 },
+		.tiling = VK_IMAGE_TILING_OPTIMAL,
+		.usage = VK_IMAGE_USAGE_SAMPLED_BIT,
+	};
+	res = vkCreateImage(dev, &img_info, NULL, &renderer->dummy3d_image);
+	if (res != VK_SUCCESS) {
+		wlr_vk_error("vkCreateImage failed", res);
+		return false;
+	}
+
+	VkMemoryRequirements mem_reqs = {0};
+	vkGetImageMemoryRequirements(dev, renderer->dummy3d_image, &mem_reqs);
+	int mem_type_index = vulkan_find_mem_type(renderer->dev,
+		VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, mem_reqs.memoryTypeBits);
+	if (mem_type_index == -1) {
+		wlr_log(WLR_ERROR, "Failed to find suitable memory type");
+		return false;
+	}
+	VkMemoryAllocateInfo mem_info = {
+		.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
+		.allocationSize = mem_reqs.size,
+		.memoryTypeIndex = mem_type_index,
+	};
+	res = vkAllocateMemory(dev, &mem_info, NULL, &renderer->dummy3d_mem);
+	if (res != VK_SUCCESS) {
+		wlr_vk_error("vkAllocateMemory failed", res);
+		return false;
+	}
+	res = vkBindImageMemory(dev, renderer->dummy3d_image, renderer->dummy3d_mem, 0);
+	if (res != VK_SUCCESS) {
+		wlr_vk_error("vkBindMemory failed", res);
+		return false;
+	}
+
+	VkImageViewCreateInfo view_info = {
+		.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+		.viewType = VK_IMAGE_VIEW_TYPE_3D,
+		.format = format,
+		.components.r = VK_COMPONENT_SWIZZLE_IDENTITY,
+		.components.g = VK_COMPONENT_SWIZZLE_IDENTITY,
+		.components.b = VK_COMPONENT_SWIZZLE_IDENTITY,
+		.components.a = VK_COMPONENT_SWIZZLE_IDENTITY,
+		.subresourceRange = (VkImageSubresourceRange) {
+			.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+			.baseMipLevel = 0,
+			.levelCount = 1,
+			.baseArrayLayer = 0,
+			.layerCount = 1,
+		},
+		.image = renderer->dummy3d_image,
+	};
+	res = vkCreateImageView(dev, &view_info, NULL, &renderer->dummy3d_image_view);
+	if (res != VK_SUCCESS) {
+		wlr_vk_error("vkCreateImageView failed", res);
+		return false;
+	}
+
+	renderer->output_ds_lut3d_dummy_pool = vulkan_alloc_texture_ds(renderer,
+		renderer->output_ds_lut3d_layout, &renderer->output_ds_lut3d_dummy);
+	if (!renderer->output_ds_lut3d_dummy_pool) {
+		wlr_log(WLR_ERROR, "Failed to allocate descriptor");
+		return false;
+	}
+	VkDescriptorImageInfo ds_img_info = {
+		.imageView = renderer->dummy3d_image_view,
+		.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+	};
+	VkWriteDescriptorSet ds_write = {
+		.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+		.descriptorCount = 1,
+		.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+		.dstSet = renderer->output_ds_lut3d_dummy,
+		.pImageInfo = &ds_img_info,
+	};
+	vkUpdateDescriptorSets(dev, 1, &ds_write, 0, NULL);
+
+	return true;
+}
+
+// Creates static render data, such as sampler, layouts and shader modules
+// for the given renderer.
+// Cleanup is done by destroying the renderer.
+static bool WLR_render_vulkan_renderer_c_init_static_render_data(struct wlr_vk_renderer *renderer) {
+	VkResult res;
+	VkDevice dev = renderer->dev->dev;
+
+	if (!WLR_render_vulkan_renderer_c_init_blend_to_output_layouts(renderer)) {
+		return false;
+	}
+
+	if (!WLR_render_vulkan_renderer_c_init_dummy_images(renderer)) {
+		return false;
+	}
+
+	// load vert module and tex frag module since they are needed to
+	// initialize the tex pipeline
+	VkShaderModuleCreateInfo sinfo = {
+		.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
+		.codeSize = sizeof(common_vert_data),
+		.pCode = common_vert_data,
+	};
+	res = vkCreateShaderModule(dev, &sinfo, NULL, &renderer->vert_module);
+	if (res != VK_SUCCESS) {
+		wlr_vk_error("Failed to create vertex shader module", res);
+		return false;
+	}
+
+	sinfo = (VkShaderModuleCreateInfo){
+		.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
+		.codeSize = sizeof(texture_frag_data),
+		.pCode = texture_frag_data,
+	};
+	res = vkCreateShaderModule(dev, &sinfo, NULL, &renderer->tex_frag_module);
+	if (res != VK_SUCCESS) {
+		wlr_vk_error("Failed to create tex fragment shader module", res);
+		return false;
+	}
+
+	sinfo = (VkShaderModuleCreateInfo){
+		.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
+		.codeSize = sizeof(quad_frag_data),
+		.pCode = quad_frag_data,
+	};
+	res = vkCreateShaderModule(dev, &sinfo, NULL, &renderer->quad_frag_module);
+	if (res != VK_SUCCESS) {
+		wlr_vk_error("Failed to create quad fragment shader module", res);
+		return false;
+	}
+
+	sinfo = (VkShaderModuleCreateInfo){
+		.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
+		.codeSize = sizeof(output_frag_data),
+		.pCode = output_frag_data,
+	};
+	res = vkCreateShaderModule(dev, &sinfo, NULL, &renderer->output_module);
+	if (res != VK_SUCCESS) {
+		wlr_vk_error("Failed to create blend->output fragment shader module", res);
+		return false;
+	}
+
+	return true;
+}
+
+static struct wlr_vk_render_format_setup *WLR_render_vulkan_renderer_c_find_or_create_render_setup(
+		struct wlr_vk_renderer *renderer, const struct wlr_vk_format *format,
+		bool use_blending_buffer, bool srgb) {
+	struct wlr_vk_render_format_setup *setup;
+	wl_list_for_each(setup, &renderer->render_format_setups, link) {
+		if (setup->render_format == format &&
+				setup->use_blending_buffer == use_blending_buffer &&
+				setup->use_srgb == srgb) {
+			return setup;
+		}
+	}
+
+	setup = calloc(1u, sizeof(*setup));
+	if (!setup) {
+		wlr_log(WLR_ERROR, "Allocation failed");
+		return NULL;
+	}
+
+	setup->render_format = format;
+	setup->use_blending_buffer = use_blending_buffer;
+	setup->use_srgb = srgb;
+	setup->renderer = renderer;
+	wl_list_init(&setup->pipelines);
+
+	VkDevice dev = renderer->dev->dev;
+	VkResult res;
+
+	if (use_blending_buffer) {
+		VkAttachmentDescription attachments[] = {
+			{
+				.format = VK_FORMAT_R16G16B16A16_SFLOAT,
+				.samples = VK_SAMPLE_COUNT_1_BIT,
+				.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD,
+				.storeOp = VK_ATTACHMENT_STORE_OP_STORE,
+				.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE,
+				.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
+				.initialLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+				.finalLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+			},
+			{
+				.format = format->vk,
+				.samples = VK_SAMPLE_COUNT_1_BIT,
+				.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD,
+				.storeOp = VK_ATTACHMENT_STORE_OP_STORE,
+				.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE,
+				.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
+				.initialLayout = VK_IMAGE_LAYOUT_GENERAL,
+				.finalLayout = VK_IMAGE_LAYOUT_GENERAL,
+			}
+		};
+
+		VkAttachmentReference blend_write_ref = {
+			.attachment = 0u,
+			.layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+		};
+
+		VkAttachmentReference blend_read_ref = {
+			.attachment = 0u,
+			.layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+		};
+
+		VkAttachmentReference color_ref = {
+			.attachment = 1u,
+			.layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+		};
+
+		VkSubpassDescription subpasses[] = {
+			{
+				.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS,
+				.colorAttachmentCount = 1,
+				.pColorAttachments = &blend_write_ref,
+			},
+			{
+				.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS,
+				.inputAttachmentCount = 1,
+				.pInputAttachments = &blend_read_ref,
+				.colorAttachmentCount = 1,
+				.pColorAttachments = &color_ref,
+			}
+		};
+
+		VkSubpassDependency deps[] = {
+			{
+				.srcSubpass = VK_SUBPASS_EXTERNAL,
+				.srcStageMask = VK_PIPELINE_STAGE_HOST_BIT |
+					VK_PIPELINE_STAGE_TRANSFER_BIT |
+					VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT |
+					VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+				.srcAccessMask = VK_ACCESS_HOST_WRITE_BIT |
+					VK_ACCESS_TRANSFER_WRITE_BIT |
+					VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+				.dstSubpass = 0,
+				.dstStageMask = VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT,
+				.dstAccessMask = VK_ACCESS_UNIFORM_READ_BIT |
+					VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT |
+					VK_ACCESS_INDIRECT_COMMAND_READ_BIT |
+					VK_ACCESS_SHADER_READ_BIT,
+			},
+			{
+				.srcSubpass = 0,
+				.srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+				.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+				.dstSubpass = 1,
+				.dstStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+				.dstAccessMask = VK_ACCESS_SHADER_READ_BIT,
+				.dependencyFlags = VK_DEPENDENCY_BY_REGION_BIT,
+			},
+			{
+				.srcSubpass = 1,
+				.srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+				.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+				.dstSubpass = VK_SUBPASS_EXTERNAL,
+				.dstStageMask = VK_PIPELINE_STAGE_TRANSFER_BIT |
+					VK_PIPELINE_STAGE_HOST_BIT | VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
+				.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT |
+					VK_ACCESS_MEMORY_READ_BIT,
+			},
+		};
+
+		VkRenderPassCreateInfo rp_info = {
+			.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO,
+			.pNext = NULL,
+			.flags = 0,
+			.attachmentCount = sizeof(attachments) / sizeof(attachments[0]),
+			.pAttachments = attachments,
+			.subpassCount = sizeof(subpasses) / sizeof(subpasses[0]),
+			.pSubpasses = subpasses,
+			.dependencyCount = sizeof(deps) / sizeof(deps[0]),
+			.pDependencies = deps,
+		};
+
+		res = vkCreateRenderPass(dev, &rp_info, NULL, &setup->render_pass);
+		if (res != VK_SUCCESS) {
+			wlr_vk_error("Failed to create 2-step render pass", res);
+			goto error;
+		}
+
+		attachments[0].loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+		attachments[0].initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+		res = vkCreateRenderPass(dev, &rp_info, NULL, &setup->render_pass_clear);
+		if (res != VK_SUCCESS) {
+			wlr_vk_error("Failed to create 2-step clear render pass", res);
+			goto error;
+		}
+
+		// this is only well defined if render pass has a 2nd subpass
+		if (!WLR_render_vulkan_renderer_c_init_blend_to_output_pipeline(
+				renderer, setup->render_pass, renderer->output_pipe_layout,
+				&setup->output_pipe_identity, WLR_VK_OUTPUT_TRANSFORM_IDENTITY)) {
+			goto error;
+		}
+		if (!WLR_render_vulkan_renderer_c_init_blend_to_output_pipeline(
+				renderer, setup->render_pass, renderer->output_pipe_layout,
+				&setup->output_pipe_lut3d, WLR_VK_OUTPUT_TRANSFORM_LUT3D)) {
+			goto error;
+		}
+		if (!WLR_render_vulkan_renderer_c_init_blend_to_output_pipeline(
+				renderer, setup->render_pass, renderer->output_pipe_layout,
+				&setup->output_pipe_srgb, WLR_VK_OUTPUT_TRANSFORM_INVERSE_SRGB)) {
+			goto error;
+		}
+		if (!WLR_render_vulkan_renderer_c_init_blend_to_output_pipeline(
+				renderer, setup->render_pass, renderer->output_pipe_layout,
+				&setup->output_pipe_pq, WLR_VK_OUTPUT_TRANSFORM_INVERSE_ST2084_PQ)) {
+			goto error;
+		}
+		if (!WLR_render_vulkan_renderer_c_init_blend_to_output_pipeline(
+				renderer, setup->render_pass, renderer->output_pipe_layout,
+				&setup->output_pipe_gamma22, WLR_VK_OUTPUT_TRANSFORM_INVERSE_GAMMA22)) {
+			goto error;
+		}
+		if (!WLR_render_vulkan_renderer_c_init_blend_to_output_pipeline(
+			renderer, setup->render_pass, renderer->output_pipe_layout,
+			&setup->output_pipe_bt1886, WLR_VK_OUTPUT_TRANSFORM_INVERSE_BT1886)) {
+			goto error;
+		}
+	} else {
+		VkAttachmentDescription attachment = {
+			.format = format->vk,
+			.samples = VK_SAMPLE_COUNT_1_BIT,
+			.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD,
+			.storeOp = VK_ATTACHMENT_STORE_OP_STORE,
+			.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE,
+			.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
+			.initialLayout = VK_IMAGE_LAYOUT_GENERAL,
+			.finalLayout = VK_IMAGE_LAYOUT_GENERAL,
+		};
+		if (srgb) {
+			assert(format->vk_srgb);
+			attachment.format = format->vk_srgb;
+		}
+
+		VkAttachmentReference color_ref = {
+			.attachment = 0u,
+			.layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+		};
+
+		VkSubpassDescription subpass = {
+			.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS,
+			.colorAttachmentCount = 1,
+			.pColorAttachments = &color_ref,
+		};
+
+		VkSubpassDependency deps[] = {
+			{
+				.srcSubpass = VK_SUBPASS_EXTERNAL,
+				.srcStageMask = VK_PIPELINE_STAGE_HOST_BIT |
+					VK_PIPELINE_STAGE_TRANSFER_BIT |
+					VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT |
+					VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+				.srcAccessMask = VK_ACCESS_HOST_WRITE_BIT |
+					VK_ACCESS_TRANSFER_WRITE_BIT |
+					VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+				.dstSubpass = 0,
+				.dstStageMask = VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT,
+				.dstAccessMask = VK_ACCESS_UNIFORM_READ_BIT |
+					VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT |
+					VK_ACCESS_INDIRECT_COMMAND_READ_BIT |
+					VK_ACCESS_SHADER_READ_BIT,
+			},
+			{
+				.srcSubpass = 0,
+				.srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+				.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+				.dstSubpass = VK_SUBPASS_EXTERNAL,
+				.dstStageMask = VK_PIPELINE_STAGE_TRANSFER_BIT |
+					VK_PIPELINE_STAGE_HOST_BIT | VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
+				.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT |
+					VK_ACCESS_MEMORY_READ_BIT,
+			},
+		};
+
+		VkRenderPassCreateInfo rp_info = {
+			.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO,
+			.attachmentCount = 1,
+			.pAttachments = &attachment,
+			.subpassCount = 1,
+			.pSubpasses = &subpass,
+			.dependencyCount = sizeof(deps) / sizeof(deps[0]),
+			.pDependencies = deps,
+		};
+
+		res = vkCreateRenderPass(dev, &rp_info, NULL, &setup->render_pass);
+		if (res != VK_SUCCESS) {
+			wlr_vk_error("Failed to create render pass", res);
+			goto error;
+		}
+	}
+
+	if (!setup_get_or_create_pipeline(setup, &(struct wlr_vk_pipeline_key){
+		.source = WLR_VK_SHADER_SOURCE_SINGLE_COLOR,
+		.layout = {0},
+	})) {
+		goto error;
+	}
+
+	if (!setup_get_or_create_pipeline(setup, &(struct wlr_vk_pipeline_key){
+		.source = WLR_VK_SHADER_SOURCE_TEXTURE,
+		.texture_transform = WLR_VK_TEXTURE_TRANSFORM_IDENTITY,
+		.layout = {0},
+	})) {
+		goto error;
+	}
+
+	if (!setup_get_or_create_pipeline(setup, &(struct wlr_vk_pipeline_key){
+		.source = WLR_VK_SHADER_SOURCE_TEXTURE,
+		.texture_transform = WLR_VK_TEXTURE_TRANSFORM_SRGB,
+		.layout = {0},
+	})) {
+		goto error;
+	}
+
+	wl_list_insert(&renderer->render_format_setups, &setup->link);
+	return setup;
+
+error:
+	WLR_render_vulkan_renderer_c_destroy_render_format_setup(renderer, setup);
+	return NULL;
+}
+
+struct wlr_renderer *vulkan_renderer_create_for_device(struct wlr_vk_device *dev) {
+	struct wlr_vk_renderer *renderer;
+	VkResult res;
+	if (!(renderer = calloc(1, sizeof(*renderer)))) {
+		wlr_log_errno(WLR_ERROR, "failed to allocate wlr_vk_renderer");
+		return NULL;
+	}
+
+	renderer->dev = dev;
+	wlr_renderer_init(&renderer->wlr_renderer, &WLR_render_vulkan_renderer_c_renderer_impl, WLR_BUFFER_CAP_DMABUF);
+	renderer->wlr_renderer.features.input_color_transform = true;
+	renderer->wlr_renderer.features.output_color_transform = true;
+	wl_list_init(&renderer->stage.buffers);
+	wl_list_init(&renderer->foreign_textures);
+	wl_list_init(&renderer->textures);
+	wl_list_init(&renderer->descriptor_pools);
+	wl_list_init(&renderer->output_descriptor_pools);
+	wl_list_init(&renderer->render_format_setups);
+	wl_list_init(&renderer->render_buffers);
+	wl_list_init(&renderer->color_transforms);
+	wl_list_init(&renderer->pipeline_layouts);
+
+	renderer->wlr_renderer.color_encodings =
+		WLR_COLOR_ENCODING_BT601 |
+		WLR_COLOR_ENCODING_BT709 |
+		WLR_COLOR_ENCODING_BT2020;
+
+	uint64_t cap_syncobj_timeline;
+	if (dev->drm_fd >= 0 && drmGetCap(dev->drm_fd, DRM_CAP_SYNCOBJ_TIMELINE, &cap_syncobj_timeline) == 0) {
+		renderer->wlr_renderer.features.timeline = dev->sync_file_import_export && cap_syncobj_timeline != 0;
+	}
+
+	if (!WLR_render_vulkan_renderer_c_init_static_render_data(renderer)) {
+		goto error;
+	}
+
+	VkCommandPoolCreateInfo cpool_info = {
+		.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
+		.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT,
+		.queueFamilyIndex = dev->queue_family,
+	};
+	res = vkCreateCommandPool(dev->dev, &cpool_info, NULL,
+		&renderer->command_pool);
+	if (res != VK_SUCCESS) {
+		wlr_vk_error("vkCreateCommandPool", res);
+		goto error;
+	}
+
+	VkSemaphoreTypeCreateInfoKHR semaphore_type_info = {
+		.sType = VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO_KHR,
+		.semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE_KHR,
+		.initialValue = 0,
+	};
+	VkSemaphoreCreateInfo semaphore_info = {
+		.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO,
+		.pNext = &semaphore_type_info,
+	};
+	res = vkCreateSemaphore(dev->dev, &semaphore_info, NULL,
+		&renderer->timeline_semaphore);
+	if (res != VK_SUCCESS) {
+		wlr_vk_error("vkCreateSemaphore", res);
+		goto error;
+	}
+
+	return &renderer->wlr_renderer;
+
+error:
+	WLR_render_vulkan_renderer_c_vulkan_destroy(&renderer->wlr_renderer);
+	return NULL;
+}
+
+struct wlr_renderer *wlr_vk_renderer_create_with_drm_fd(int drm_fd) {
+	wlr_log(WLR_INFO, "The vulkan renderer is only experimental and "
+		"not expected to be ready for daily use");
+	wlr_log(WLR_INFO, "Run with VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation "
+		"to enable the validation layer");
+
+	struct wlr_vk_instance *ini = vulkan_instance_create(WLR_render_vulkan_renderer_c_default_debug);
+	if (!ini) {
+		wlr_log(WLR_ERROR, "creating vulkan instance for renderer failed");
+		return NULL;
+	}
+
+	VkPhysicalDevice phdev = vulkan_find_drm_phdev(ini, drm_fd);
+	if (!phdev) {
+		// We rather fail here than doing some guesswork
+		wlr_log(WLR_ERROR, "Could not match drm and vulkan device");
+		goto error;
+	}
+
+	struct wlr_vk_device *dev = vulkan_device_create(ini, phdev);
+	if (!dev) {
+		wlr_log(WLR_ERROR, "Failed to create vulkan device");
+		goto error;
+	}
+
+	// Do not use the drm_fd that was passed in: we should prefer the render
+	// node even if a primary node was provided
+	dev->drm_fd = vulkan_open_phdev_drm_fd(phdev);
+
+	return vulkan_renderer_create_for_device(dev);
+
+error:
+	vulkan_instance_destroy(ini);
+	return NULL;
+}
+
+VkInstance wlr_vk_renderer_get_instance(struct wlr_renderer *renderer) {
+	struct wlr_vk_renderer *vk_renderer = vulkan_get_renderer(renderer);
+	return vk_renderer->dev->instance->instance;
+}
+
+VkPhysicalDevice wlr_vk_renderer_get_physical_device(struct wlr_renderer *renderer) {
+	struct wlr_vk_renderer *vk_renderer = vulkan_get_renderer(renderer);
+	return vk_renderer->dev->phdev;
+}
+
+VkDevice wlr_vk_renderer_get_device(struct wlr_renderer *renderer) {
+	struct wlr_vk_renderer *vk_renderer = vulkan_get_renderer(renderer);
+	return vk_renderer->dev->dev;
+}
+
+uint32_t wlr_vk_renderer_get_queue_family(struct wlr_renderer *renderer) {
+	struct wlr_vk_renderer *vk_renderer = vulkan_get_renderer(renderer);
+	return vk_renderer->dev->queue_family;
+}
+
+
+#endif /* WLR_HAS_VULKAN_RENDERER */
+#if WLR_HAS_VULKAN_RENDERER
+/* ===== source: render/vulkan/texture.c ===== */
+#include <assert.h>
+#include <drm_fourcc.h>
+#include <fcntl.h>
+#include <stdbool.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <xf86drm.h>
+
+static const struct wlr_texture_impl WLR_render_vulkan_texture_c_texture_impl;
+
+bool wlr_texture_is_vk(const struct wlr_texture *wlr_texture) {
+	return wlr_texture->impl == &WLR_render_vulkan_texture_c_texture_impl;
+}
+
+struct wlr_vk_texture *vulkan_get_texture(struct wlr_texture *wlr_texture) {
+	assert(wlr_texture_is_vk(wlr_texture));
+	struct wlr_vk_texture *texture = wl_container_of(wlr_texture, texture, wlr_texture);
+	return texture;
+}
+
+static VkImageAspectFlagBits WLR_render_vulkan_texture_c_mem_plane_aspect(unsigned i) {
+	switch (i) {
+	case 0: return VK_IMAGE_ASPECT_MEMORY_PLANE_0_BIT_EXT;
+	case 1: return VK_IMAGE_ASPECT_MEMORY_PLANE_1_BIT_EXT;
+	case 2: return VK_IMAGE_ASPECT_MEMORY_PLANE_2_BIT_EXT;
+	case 3: return VK_IMAGE_ASPECT_MEMORY_PLANE_3_BIT_EXT;
+	default: abort(); // unreachable
+	}
+}
+
+// Will transition the texture to shaderReadOnlyOptimal layout for reading
+// from fragment shader later on
+static bool WLR_render_vulkan_texture_c_write_pixels(struct wlr_vk_texture *texture,
+		uint32_t stride, const pixman_region32_t *region, const void *vdata,
+		VkImageLayout old_layout, VkPipelineStageFlags src_stage,
+		VkAccessFlags src_access) {
+	struct wlr_vk_renderer *renderer = texture->renderer;
+
+	const struct wlr_pixel_format_info *format_info = drm_get_pixel_format_info(texture->format->drm);
+	assert(format_info);
+	if (pixel_format_info_pixels_per_block(format_info) != 1) {
+		wlr_log(WLR_ERROR, "Block formats are not supported");
+		return false;
+	}
+
+	uint32_t bsize = 0;
+
+	// deferred upload by transfer; using staging buffer
+	// calculate maximum side needed
+	int rects_len = 0;
+	const pixman_box32_t *rects = pixman_region32_rectangles(region, &rects_len);
+	for (int i = 0; i < rects_len; i++) {
+		pixman_box32_t rect = rects[i];
+		uint32_t width = rect.x2 - rect.x1;
+		uint32_t height = rect.y2 - rect.y1;
+
+		// make sure assumptions are met
+		assert((uint32_t)rect.x2 <= texture->wlr_texture.width);
+		assert((uint32_t)rect.y2 <= texture->wlr_texture.height);
+
+		bsize += height * pixel_format_info_min_stride(format_info, width);
+	}
+
+	VkBufferImageCopy *copies = calloc((size_t)rects_len, sizeof(*copies));
+	if (!copies) {
+		wlr_log(WLR_ERROR, "Failed to allocate image copy parameters");
+		return false;
+	}
+
+	// get staging buffer
+	struct wlr_vk_buffer_span span = vulkan_get_stage_span(renderer, bsize, format_info->bytes_per_block);
+	if (!span.buffer || span.size != bsize) {
+		wlr_log(WLR_ERROR, "Failed to retrieve staging buffer");
+		free(copies);
+		return false;
+	}
+	char *map = (char*)span.buffer->cpu_mapping + span.offset;
+
+	// upload data
+
+	uint32_t buf_off = span.offset;
+	for (int i = 0; i < rects_len; i++) {
+		pixman_box32_t rect = rects[i];
+		uint32_t width = rect.x2 - rect.x1;
+		uint32_t height = rect.y2 - rect.y1;
+		uint32_t src_x = rect.x1;
+		uint32_t src_y = rect.y1;
+		uint32_t packed_stride = (uint32_t)pixel_format_info_min_stride(format_info, width);
+
+		// write data into staging buffer span
+		const char *pdata = vdata; // data iterator
+		pdata += stride * src_y;
+		pdata += format_info->bytes_per_block * src_x;
+		if (src_x == 0 && width == texture->wlr_texture.width &&
+				stride == packed_stride) {
+			memcpy(map, pdata, packed_stride * height);
+			map += packed_stride * height;
+		} else {
+			for (unsigned i = 0u; i < height; ++i) {
+				memcpy(map, pdata, packed_stride);
+				pdata += stride;
+				map += packed_stride;
+			}
+		}
+
+		copies[i] = (VkBufferImageCopy) {
+			.imageExtent.width = width,
+			.imageExtent.height = height,
+			.imageExtent.depth = 1,
+			.imageOffset.x = src_x,
+			.imageOffset.y = src_y,
+			.imageOffset.z = 0,
+			.bufferOffset = buf_off,
+			.bufferRowLength = width,
+			.bufferImageHeight = height,
+			.imageSubresource.mipLevel = 0,
+			.imageSubresource.baseArrayLayer = 0,
+			.imageSubresource.layerCount = 1,
+			.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+		};
+
+
+		buf_off += height * packed_stride;
+	}
+
+	// record staging cb
+	// will be executed before next frame
+	VkCommandBuffer cb = vulkan_record_stage_cb(renderer);
+	if (cb == VK_NULL_HANDLE) {
+		free(copies);
+		return false;
+	}
+
+	vulkan_change_layout(cb, texture->image,
+		old_layout, src_stage, src_access,
+		VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_TRANSFER_BIT,
+		VK_ACCESS_TRANSFER_WRITE_BIT);
+
+	vkCmdCopyBufferToImage(cb, span.buffer->buffer, texture->image,
+		VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, (uint32_t)rects_len, copies);
+	vulkan_change_layout(cb, texture->image,
+		VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_TRANSFER_BIT,
+		VK_ACCESS_TRANSFER_WRITE_BIT,
+		VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+		VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT, VK_ACCESS_SHADER_READ_BIT);
+	texture->last_used_cb = renderer->stage.cb;
+
+	free(copies);
+
+	return true;
+}
+
+static bool WLR_render_vulkan_texture_c_vulkan_texture_update_from_buffer(struct wlr_texture *wlr_texture,
+		struct wlr_buffer *buffer, const pixman_region32_t *damage) {
+	struct wlr_vk_texture *texture = vulkan_get_texture(wlr_texture);
+
+	void *data;
+	uint32_t format;
+	size_t stride;
+	if (!wlr_buffer_begin_data_ptr_access(buffer,
+			WLR_BUFFER_DATA_PTR_ACCESS_READ, &data, &format, &stride)) {
+		return false;
+	}
+
+	bool ok = true;
+
+	if (format != texture->format->drm) {
+		ok = false;
+		goto out;
+	}
+
+	ok = WLR_render_vulkan_texture_c_write_pixels(texture, stride, damage, data, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+		VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
+
+out:
+	wlr_buffer_end_data_ptr_access(buffer);
+	return ok;
+}
+
+void vulkan_texture_destroy(struct wlr_vk_texture *texture) {
+	if (texture->buffer != NULL) {
+		wlr_addon_finish(&texture->buffer_addon);
+		texture->buffer = NULL;
+	}
+
+	// when we recorded a command to fill this image _this_ frame,
+	// it has to be executed before the texture can be destroyed.
+	// Add it to the renderer->destroy_textures list, destroying
+	// _after_ the stage command buffer has executed
+	if (texture->last_used_cb != NULL) {
+		assert(texture->destroy_link.next == NULL); // not already inserted
+		wl_list_insert(&texture->last_used_cb->destroy_textures,
+			&texture->destroy_link);
+		return;
+	}
+
+	wl_list_remove(&texture->link);
+
+	VkDevice dev = texture->renderer->dev->dev;
+
+	struct wlr_vk_texture_view *view, *tmp_view;
+	wl_list_for_each_safe(view, tmp_view, &texture->views, link) {
+		vulkan_free_ds(texture->renderer, view->ds_pool, view->ds);
+		vkDestroyImageView(dev, view->image_view, NULL);
+		free(view);
+	}
+
+	vkDestroyImage(dev, texture->image, NULL);
+
+	for (unsigned i = 0u; i < texture->mem_count; ++i) {
+		vkFreeMemory(dev, texture->memories[i], NULL);
+	}
+
+	free(texture);
+}
+
+static void WLR_render_vulkan_texture_c_vulkan_texture_unref(struct wlr_texture *wlr_texture) {
+	struct wlr_vk_texture *texture = vulkan_get_texture(wlr_texture);
+	if (texture->buffer != NULL) {
+		// Keep the texture around, in case the buffer is re-used later. We're
+		// still listening to the buffer's destroy event.
+		wlr_buffer_unlock(texture->buffer);
+	} else {
+		vulkan_texture_destroy(texture);
+	}
+}
+
+static bool WLR_render_vulkan_texture_c_vulkan_texture_read_pixels(struct wlr_texture *wlr_texture,
+		const struct wlr_texture_read_pixels_options *options) {
+	struct wlr_vk_texture *texture = vulkan_get_texture(wlr_texture);
+
+	struct wlr_box src;
+	wlr_texture_read_pixels_options_get_src_box(options, wlr_texture, &src);
+
+	void *p = wlr_texture_read_pixel_options_get_data(options);
+
+	return vulkan_read_pixels(texture->renderer, texture->format->vk, texture->image,
+		options->format, options->stride, src.width, src.height, src.x, src.y, 0, 0, p,
+		options->wait_timeline, options->wait_point);
+}
+
+static uint32_t WLR_render_vulkan_texture_c_vulkan_texture_preferred_read_format(struct wlr_texture *wlr_texture) {
+	struct wlr_vk_texture *texture = vulkan_get_texture(wlr_texture);
+	return texture->format->drm;
+}
+
+static const struct wlr_texture_impl WLR_render_vulkan_texture_c_texture_impl = {
+	.update_from_buffer = WLR_render_vulkan_texture_c_vulkan_texture_update_from_buffer,
+	.read_pixels = WLR_render_vulkan_texture_c_vulkan_texture_read_pixels,
+	.preferred_read_format = WLR_render_vulkan_texture_c_vulkan_texture_preferred_read_format,
+	.destroy = WLR_render_vulkan_texture_c_vulkan_texture_unref,
+};
+
+static struct wlr_vk_texture *WLR_render_vulkan_texture_c_vulkan_texture_create(
+		struct wlr_vk_renderer *renderer, uint32_t width, uint32_t height) {
+	struct wlr_vk_texture *texture = calloc(1, sizeof(*texture));
+	if (texture == NULL) {
+		wlr_log_errno(WLR_ERROR, "Allocation failed");
+		return NULL;
+	}
+	wlr_texture_init(&texture->wlr_texture, &renderer->wlr_renderer,
+		&WLR_render_vulkan_texture_c_texture_impl, width, height);
+	texture->renderer = renderer;
+	wl_list_insert(&renderer->textures, &texture->link);
+	wl_list_init(&texture->views);
+	return texture;
+}
+
+struct wlr_vk_texture_view *vulkan_texture_get_or_create_view(struct wlr_vk_texture *texture,
+		const struct wlr_vk_pipeline_layout *pipeline_layout, bool srgb) {
+	assert(texture->using_mutable_srgb || !srgb);
+
+	struct wlr_vk_texture_view *view;
+	wl_list_for_each(view, &texture->views, link) {
+		if (view->layout == pipeline_layout && view->srgb == srgb) {
+			return view;
+		}
+	}
+
+	view = calloc(1, sizeof(*view));
+	if (!view) {
+		return NULL;
+	}
+
+	view->layout = pipeline_layout;
+	view->srgb = srgb;
+
+	VkResult res;
+	VkDevice dev = texture->renderer->dev->dev;
+
+	VkImageViewCreateInfo view_info = {
+		.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+		.viewType = VK_IMAGE_VIEW_TYPE_2D,
+		.format = srgb ? texture->format->vk_srgb : texture->format->vk,
+		.components.r = VK_COMPONENT_SWIZZLE_IDENTITY,
+		.components.g = VK_COMPONENT_SWIZZLE_IDENTITY,
+		.components.b = VK_COMPONENT_SWIZZLE_IDENTITY,
+		.components.a = texture->has_alpha || vulkan_format_is_ycbcr(texture->format)
+			? VK_COMPONENT_SWIZZLE_IDENTITY
+			: VK_COMPONENT_SWIZZLE_ONE,
+		.subresourceRange = (VkImageSubresourceRange){
+			.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+			.baseMipLevel = 0,
+			.levelCount = 1,
+			.baseArrayLayer = 0,
+			.layerCount = 1,
+		},
+		.image = texture->image,
+	};
+
+	VkSamplerYcbcrConversionInfo ycbcr_conversion_info;
+	if (vulkan_format_is_ycbcr(texture->format)) {
+		assert(pipeline_layout->ycbcr.conversion != VK_NULL_HANDLE);
+		ycbcr_conversion_info = (VkSamplerYcbcrConversionInfo){
+			.sType = VK_STRUCTURE_TYPE_SAMPLER_YCBCR_CONVERSION_INFO,
+			.conversion = pipeline_layout->ycbcr.conversion,
+		};
+		view_info.pNext = &ycbcr_conversion_info;
+	}
+
+	res = vkCreateImageView(dev, &view_info, NULL, &view->image_view);
+	if (res != VK_SUCCESS) {
+		free(view);
+		wlr_vk_error("vkCreateImageView failed", res);
+		return NULL;
+	}
+
+	view->ds_pool = vulkan_alloc_texture_ds(texture->renderer, pipeline_layout->ds, &view->ds);
+	if (!view->ds_pool) {
+		vkDestroyImageView(dev, view->image_view, NULL);
+		free(view);
+		wlr_log(WLR_ERROR, "failed to allocate descriptor");
+		return NULL;
+	}
+
+	VkDescriptorImageInfo ds_img_info = {
+		.imageView = view->image_view,
+		.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+	};
+
+	VkWriteDescriptorSet ds_write = {
+		.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+		.descriptorCount = 1,
+		.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+		.dstSet = view->ds,
+		.pImageInfo = &ds_img_info,
+	};
+
+	vkUpdateDescriptorSets(dev, 1, &ds_write, 0, NULL);
+
+	wl_list_insert(&texture->views, &view->link);
+	return view;
+}
+
+static void WLR_render_vulkan_texture_c_texture_set_format(struct wlr_vk_texture *texture,
+		const struct wlr_vk_format *format, bool has_mutable_srgb) {
+	assert(!(vulkan_format_is_ycbcr(format) && has_mutable_srgb));
+
+	texture->format = format;
+	texture->using_mutable_srgb = has_mutable_srgb;
+
+	const struct wlr_pixel_format_info *format_info =
+		drm_get_pixel_format_info(format->drm);
+	if (format_info != NULL) {
+		texture->has_alpha = pixel_format_has_alpha(format->drm);
+	} else {
+		// We don't have format info for multi-planar formats
+		assert(vulkan_format_is_ycbcr(texture->format));
+	}
+}
+
+static struct wlr_texture *WLR_render_vulkan_texture_c_vulkan_texture_from_pixels(
+		struct wlr_vk_renderer *renderer, uint32_t drm_fmt, uint32_t stride,
+		uint32_t width, uint32_t height, const void *data) {
+	VkResult res;
+	VkDevice dev = renderer->dev->dev;
+
+	const struct wlr_vk_format_props *fmt =
+		vulkan_format_props_from_drm(renderer->dev, drm_fmt);
+	if (fmt == NULL || vulkan_format_is_ycbcr(&fmt->format)) {
+		char *format_name = drmGetFormatName(drm_fmt);
+		wlr_log(WLR_ERROR, "Unsupported pixel format %s (0x%08"PRIX32")",
+			format_name, drm_fmt);
+		free(format_name);
+		return NULL;
+	}
+
+	if (width > fmt->shm.max_extent.width || height > fmt->shm.max_extent.height) {
+		wlr_log(WLR_ERROR, "Texture is too large to upload (%"PRIu32"x%"PRIu32" > %"PRIu32"x%"PRIu32")",
+			width, height, fmt->shm.max_extent.width, fmt->shm.max_extent.height);
+		return NULL;
+	}
+
+	struct wlr_vk_texture *texture = WLR_render_vulkan_texture_c_vulkan_texture_create(renderer, width, height);
+	if (texture == NULL) {
+		return NULL;
+	}
+
+	WLR_render_vulkan_texture_c_texture_set_format(texture, &fmt->format, fmt->shm.has_mutable_srgb);
+
+	VkFormat view_formats[] = {
+		fmt->format.vk,
+		fmt->format.vk_srgb,
+	};
+	VkImageFormatListCreateInfoKHR list_info = {
+		.sType = VK_STRUCTURE_TYPE_IMAGE_FORMAT_LIST_CREATE_INFO_KHR,
+		.pViewFormats = view_formats,
+		.viewFormatCount = sizeof(view_formats) / sizeof(view_formats[0]),
+	};
+	VkImageCreateInfo img_info = {
+		.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+		.imageType = VK_IMAGE_TYPE_2D,
+		.format = texture->format->vk,
+		.mipLevels = 1,
+		.arrayLayers = 1,
+		.samples = VK_SAMPLE_COUNT_1_BIT,
+		.sharingMode = VK_SHARING_MODE_EXCLUSIVE,
+		.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+		.extent = (VkExtent3D) { width, height, 1 },
+		.tiling = VK_IMAGE_TILING_OPTIMAL,
+		.usage = vulkan_shm_tex_usage,
+		.pNext = fmt->shm.has_mutable_srgb ? &list_info : NULL,
+	};
+	if (fmt->shm.has_mutable_srgb) {
+		img_info.flags |= VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT;
+	}
+
+	res = vkCreateImage(dev, &img_info, NULL, &texture->image);
+	if (res != VK_SUCCESS) {
+		wlr_vk_error("vkCreateImage failed", res);
+		goto error;
+	}
+
+	VkMemoryRequirements mem_reqs;
+	vkGetImageMemoryRequirements(dev, texture->image, &mem_reqs);
+
+	int mem_type_index = vulkan_find_mem_type(renderer->dev,
+		VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, mem_reqs.memoryTypeBits);
+	if (mem_type_index == -1) {
+		wlr_log(WLR_ERROR, "failed to find suitable vulkan memory type");
+		goto error;
+	}
+
+	VkMemoryAllocateInfo mem_info = {
+		.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
+		.allocationSize = mem_reqs.size,
+		.memoryTypeIndex = mem_type_index,
+	};
+
+	res = vkAllocateMemory(dev, &mem_info, NULL, &texture->memories[0]);
+	if (res != VK_SUCCESS) {
+		wlr_vk_error("vkAllocatorMemory failed", res);
+		goto error;
+	}
+
+	texture->mem_count = 1;
+	res = vkBindImageMemory(dev, texture->image, texture->memories[0], 0);
+	if (res != VK_SUCCESS) {
+		wlr_vk_error("vkBindMemory failed", res);
+		goto error;
+	}
+
+	pixman_region32_t region;
+	pixman_region32_init_rect(&region, 0, 0, width, height);
+	if (!WLR_render_vulkan_texture_c_write_pixels(texture, stride, &region, data, VK_IMAGE_LAYOUT_UNDEFINED,
+			VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, 0)) {
+		goto error;
+	}
+
+	return &texture->wlr_texture;
+
+error:
+	vulkan_texture_destroy(texture);
+	return NULL;
+}
+
+static bool WLR_render_vulkan_texture_c_is_dmabuf_disjoint(const struct wlr_dmabuf_attributes *attribs) {
+	if (attribs->n_planes == 1) {
+		return false;
+	}
+
+	struct stat first_stat;
+	if (fstat(attribs->fd[0], &first_stat) != 0) {
+		wlr_log_errno(WLR_ERROR, "fstat failed");
+		return true;
+	}
+
+	for (int i = 1; i < attribs->n_planes; i++) {
+		struct stat plane_stat;
+		if (fstat(attribs->fd[i], &plane_stat) != 0) {
+			wlr_log_errno(WLR_ERROR, "fstat failed");
+			return true;
+		}
+
+		if (first_stat.st_ino != plane_stat.st_ino) {
+			return true;
+		}
+	}
+
+	return false;
+}
+
+VkImage vulkan_import_dmabuf(struct wlr_vk_renderer *renderer,
+		const struct wlr_dmabuf_attributes *attribs,
+		VkDeviceMemory mems[static WLR_DMABUF_MAX_PLANES], uint32_t *n_mems,
+		bool for_render, bool *using_mutable_srgb) {
+	VkResult res;
+	VkDevice dev = renderer->dev->dev;
+	*n_mems = 0u;
+
+	struct wlr_vk_format_props *fmt = vulkan_format_props_from_drm(renderer->dev,
+		attribs->format);
+	if (fmt == NULL) {
+		char *format_name = drmGetFormatName(attribs->format);
+		wlr_log(WLR_ERROR, "Unsupported pixel format %s (0x%08"PRIX32")",
+			format_name, attribs->format);
+		free(format_name);
+		return VK_NULL_HANDLE;
+	}
+
+	uint32_t plane_count = attribs->n_planes;
+	assert(plane_count < WLR_DMABUF_MAX_PLANES);
+	const struct wlr_vk_format_modifier_props *mod =
+		vulkan_format_props_find_modifier(fmt, attribs->modifier, for_render);
+	if (!mod) {
+		char *format_name = drmGetFormatName(attribs->format);
+		char *modifier_name = drmGetFormatModifierName(attribs->modifier);
+		wlr_log(WLR_ERROR, "Format %s (0x%08"PRIX32") can't be used with modifier "
+			"%s (0x%016"PRIX64")", format_name, attribs->format,
+			modifier_name, attribs->modifier);
+		free(format_name);
+		free(modifier_name);
+		return VK_NULL_HANDLE;
+	}
+
+	if ((uint32_t) attribs->width > mod->max_extent.width ||
+			(uint32_t) attribs->height > mod->max_extent.height) {
+		wlr_log(WLR_ERROR, "DMA-BUF is too large to import (%"PRIi32"x%"PRIi32" > %"PRIu32"x%"PRIu32")",
+			attribs->width, attribs->height, mod->max_extent.width, mod->max_extent.height);
+		return VK_NULL_HANDLE;
+	}
+
+	if (mod->props.drmFormatModifierPlaneCount != plane_count) {
+		wlr_log(WLR_ERROR, "Number of planes (%d) does not match format (%d)",
+			plane_count, mod->props.drmFormatModifierPlaneCount);
+		return VK_NULL_HANDLE;
+	}
+
+	// check if we have to create the image disjoint
+	bool disjoint = WLR_render_vulkan_texture_c_is_dmabuf_disjoint(attribs);
+	if (disjoint && !(mod->props.drmFormatModifierTilingFeatures
+			& VK_FORMAT_FEATURE_DISJOINT_BIT)) {
+		wlr_log(WLR_ERROR, "Format/Modifier does not support disjoint images");
+		return VK_NULL_HANDLE;
+	}
+
+	VkExternalMemoryHandleTypeFlagBits htype =
+		VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT;
+
+	VkImageCreateInfo img_info = {
+		.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+		.imageType = VK_IMAGE_TYPE_2D,
+		.format = fmt->format.vk,
+		.mipLevels = 1,
+		.arrayLayers = 1,
+		.samples = VK_SAMPLE_COUNT_1_BIT,
+		.sharingMode = VK_SHARING_MODE_EXCLUSIVE,
+		.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+		.extent = (VkExtent3D) { attribs->width, attribs->height, 1 },
+		.usage = for_render ? vulkan_render_usage : vulkan_dma_tex_usage,
+	};
+	if (disjoint) {
+		img_info.flags = VK_IMAGE_CREATE_DISJOINT_BIT;
+	}
+	if (mod->has_mutable_srgb) {
+		img_info.flags |= VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT;
+	}
+
+	VkExternalMemoryImageCreateInfo eimg = {
+		.sType = VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO,
+		.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT,
+	};
+	img_info.pNext = &eimg;
+
+	VkSubresourceLayout plane_layouts[WLR_DMABUF_MAX_PLANES] = {0};
+
+	img_info.tiling = VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT;
+	for (unsigned i = 0u; i < plane_count; ++i) {
+		plane_layouts[i].offset = attribs->offset[i];
+		plane_layouts[i].rowPitch = attribs->stride[i];
+		plane_layouts[i].size = 0;
+	}
+
+	VkImageDrmFormatModifierExplicitCreateInfoEXT mod_info = {
+		.sType = VK_STRUCTURE_TYPE_IMAGE_DRM_FORMAT_MODIFIER_EXPLICIT_CREATE_INFO_EXT,
+		.drmFormatModifierPlaneCount = plane_count,
+		.drmFormatModifier = mod->props.drmFormatModifier,
+		.pPlaneLayouts = plane_layouts,
+	};
+	eimg.pNext = &mod_info;
+
+	VkFormat view_formats[] = {
+		fmt->format.vk,
+		fmt->format.vk_srgb,
+	};
+	VkImageFormatListCreateInfoKHR list_info = {
+		.sType = VK_STRUCTURE_TYPE_IMAGE_FORMAT_LIST_CREATE_INFO_KHR,
+		.pViewFormats = view_formats,
+		.viewFormatCount = sizeof(view_formats) / sizeof(view_formats[0]),
+	};
+	if (mod->has_mutable_srgb) {
+		mod_info.pNext = &list_info;
+	}
+
+	VkImage image;
+	res = vkCreateImage(dev, &img_info, NULL, &image);
+	if (res != VK_SUCCESS) {
+		wlr_vk_error("vkCreateImage", res);
+		return VK_NULL_HANDLE;
+	}
+
+	unsigned mem_count = disjoint ? plane_count : 1u;
+	VkBindImageMemoryInfo bindi[WLR_DMABUF_MAX_PLANES] = {0};
+	VkBindImagePlaneMemoryInfo planei[WLR_DMABUF_MAX_PLANES] = {0};
+
+	for (unsigned i = 0u; i < mem_count; ++i) {
+		VkMemoryFdPropertiesKHR fdp = {
+			.sType = VK_STRUCTURE_TYPE_MEMORY_FD_PROPERTIES_KHR,
+		};
+		res = renderer->dev->api.vkGetMemoryFdPropertiesKHR(dev, htype,
+			attribs->fd[i], &fdp);
+		if (res != VK_SUCCESS) {
+			wlr_vk_error("getMemoryFdPropertiesKHR", res);
+			goto error_image;
+		}
+
+		VkImageMemoryRequirementsInfo2 memri = {
+			.image = image,
+			.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_REQUIREMENTS_INFO_2,
+		};
+
+		VkImagePlaneMemoryRequirementsInfo planeri;
+		if (disjoint) {
+			planeri = (VkImagePlaneMemoryRequirementsInfo){
+				.sType = VK_STRUCTURE_TYPE_IMAGE_PLANE_MEMORY_REQUIREMENTS_INFO,
+				.planeAspect = WLR_render_vulkan_texture_c_mem_plane_aspect(i),
+			};
+			memri.pNext = &planeri;
+		}
+
+		VkMemoryRequirements2 memr = {
+			.sType = VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2,
+		};
+
+		renderer->dev->api.vkGetImageMemoryRequirements2KHR(dev, &memri, &memr);
+		int mem = vulkan_find_mem_type(renderer->dev, 0,
+			memr.memoryRequirements.memoryTypeBits & fdp.memoryTypeBits);
+		if (mem < 0) {
+			wlr_log(WLR_ERROR, "no valid memory type index");
+			goto error_image;
+		}
+
+		// Since importing transfers ownership of the FD to Vulkan, we have
+		// to duplicate it since this operation does not transfer ownership
+		// of the attribs to this texture. Will be closed by Vulkan on
+		// vkFreeMemory.
+		int dfd = fcntl(attribs->fd[i], F_DUPFD_CLOEXEC, 0);
+		if (dfd < 0) {
+			wlr_log_errno(WLR_ERROR, "fcntl(F_DUPFD_CLOEXEC) failed");
+			goto error_image;
+		}
+
+		VkMemoryAllocateInfo memi = {
+			.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
+			.allocationSize = memr.memoryRequirements.size,
+			.memoryTypeIndex = mem,
+		};
+
+		VkImportMemoryFdInfoKHR importi = {
+			.sType = VK_STRUCTURE_TYPE_IMPORT_MEMORY_FD_INFO_KHR,
+			.fd = dfd,
+			.handleType = htype,
+		};
+		memi.pNext = &importi;
+
+		VkMemoryDedicatedAllocateInfo dedi = {
+			.sType = VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO,
+			.image = image,
+		};
+		importi.pNext = &dedi;
+
+		res = vkAllocateMemory(dev, &memi, NULL, &mems[i]);
+		if (res != VK_SUCCESS) {
+			close(dfd);
+			wlr_vk_error("vkAllocateMemory failed", res);
+			goto error_image;
+		}
+
+		++(*n_mems);
+
+		// fill bind info
+		bindi[i].image = image;
+		bindi[i].memory = mems[i];
+		bindi[i].memoryOffset = 0;
+		bindi[i].sType = VK_STRUCTURE_TYPE_BIND_IMAGE_MEMORY_INFO;
+
+		if (disjoint) {
+			planei[i].sType = VK_STRUCTURE_TYPE_BIND_IMAGE_PLANE_MEMORY_INFO;
+			planei[i].planeAspect = planeri.planeAspect;
+			bindi[i].pNext = &planei[i];
+		}
+	}
+
+	res = renderer->dev->api.vkBindImageMemory2KHR(dev, mem_count, bindi);
+	if (res != VK_SUCCESS) {
+		wlr_vk_error("vkBindMemory failed", res);
+		goto error_image;
+	}
+
+	*using_mutable_srgb = mod->has_mutable_srgb;
+	return image;
+
+error_image:
+	vkDestroyImage(dev, image, NULL);
+	for (size_t i = 0u; i < *n_mems; ++i) {
+		vkFreeMemory(dev, mems[i], NULL);
+		mems[i] = VK_NULL_HANDLE;
+	}
+
+	return VK_NULL_HANDLE;
+}
+
+static struct wlr_vk_texture *WLR_render_vulkan_texture_c_vulkan_texture_from_dmabuf(
+		struct wlr_vk_renderer *renderer,
+		struct wlr_dmabuf_attributes *attribs) {
+	const struct wlr_vk_format_props *fmt = vulkan_format_props_from_drm(
+		renderer->dev, attribs->format);
+	if (fmt == NULL) {
+		char *format_name = drmGetFormatName(attribs->format);
+		wlr_log(WLR_ERROR, "Unsupported pixel format %s (0x%08"PRIX32")",
+			format_name, attribs->format);
+		free(format_name);
+		return NULL;
+	}
+
+	struct wlr_vk_texture *texture = WLR_render_vulkan_texture_c_vulkan_texture_create(renderer,
+		attribs->width, attribs->height);
+	if (texture == NULL) {
+		return NULL;
+	}
+
+	bool using_mutable_srgb = false;
+	texture->image = vulkan_import_dmabuf(renderer, attribs,
+		texture->memories, &texture->mem_count, false, &using_mutable_srgb);
+	if (!texture->image) {
+		goto error;
+	}
+	WLR_render_vulkan_texture_c_texture_set_format(texture, &fmt->format, using_mutable_srgb);
+
+	texture->dmabuf_imported = true;
+
+	return texture;
+
+error:
+	vulkan_texture_destroy(texture);
+	return NULL;
+}
+
+static void WLR_render_vulkan_texture_c_texture_handle_buffer_destroy(struct wlr_addon *addon) {
+	struct wlr_vk_texture *texture =
+		wl_container_of(addon, texture, buffer_addon);
+	// We might keep the texture around, waiting for pending command buffers to
+	// complete before free'ing descriptor sets.
+	vulkan_texture_destroy(texture);
+}
+
+static const struct wlr_addon_interface WLR_render_vulkan_texture_c_buffer_addon_impl = {
+	.name = "wlr_vk_texture",
+	.destroy = WLR_render_vulkan_texture_c_texture_handle_buffer_destroy,
+};
+
+static struct wlr_texture *WLR_render_vulkan_texture_c_vulkan_texture_from_dmabuf_buffer(
+		struct wlr_vk_renderer *renderer, struct wlr_buffer *buffer,
+		struct wlr_dmabuf_attributes *dmabuf) {
+	struct wlr_addon *addon =
+		wlr_addon_find(&buffer->addons, renderer, &WLR_render_vulkan_texture_c_buffer_addon_impl);
+	if (addon != NULL) {
+		struct wlr_vk_texture *texture =
+			wl_container_of(addon, texture, buffer_addon);
+		wlr_buffer_lock(texture->buffer);
+		return &texture->wlr_texture;
+	}
+
+	struct wlr_vk_texture *texture = WLR_render_vulkan_texture_c_vulkan_texture_from_dmabuf(renderer, dmabuf);
+	if (texture == NULL) {
+		return NULL;
+	}
+
+	texture->buffer = wlr_buffer_lock(buffer);
+	wlr_addon_init(&texture->buffer_addon, &buffer->addons, renderer,
+		&WLR_render_vulkan_texture_c_buffer_addon_impl);
+
+	return &texture->wlr_texture;
+}
+
+struct wlr_texture *vulkan_texture_from_buffer(struct wlr_renderer *wlr_renderer,
+		struct wlr_buffer *buffer) {
+	struct wlr_vk_renderer *renderer = vulkan_get_renderer(wlr_renderer);
+
+	void *data;
+	uint32_t format;
+	size_t stride;
+	struct wlr_dmabuf_attributes dmabuf;
+	if (wlr_buffer_get_dmabuf(buffer, &dmabuf)) {
+		return WLR_render_vulkan_texture_c_vulkan_texture_from_dmabuf_buffer(renderer, buffer, &dmabuf);
+	} else if (wlr_buffer_begin_data_ptr_access(buffer,
+			WLR_BUFFER_DATA_PTR_ACCESS_READ, &data, &format, &stride)) {
+		struct wlr_texture *tex = WLR_render_vulkan_texture_c_vulkan_texture_from_pixels(renderer,
+			format, stride, buffer->width, buffer->height, data);
+		wlr_buffer_end_data_ptr_access(buffer);
+		return tex;
+	} else {
+		return NULL;
+	}
+}
+
+void wlr_vk_texture_get_image_attribs(struct wlr_texture *texture,
+		struct wlr_vk_image_attribs *attribs) {
+	struct wlr_vk_texture *vk_texture = vulkan_get_texture(texture);
+	attribs->image = vk_texture->image;
+	attribs->format = vk_texture->format->vk;
+	attribs->layout = vk_texture->transitioned ?
+		VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL;
+}
+
+bool wlr_vk_texture_has_alpha(struct wlr_texture *texture) {
+	struct wlr_vk_texture *vk_texture = vulkan_get_texture(texture);
+	return vk_texture->has_alpha;
+}
+
+
+#endif /* WLR_HAS_VULKAN_RENDERER */
+#if WLR_HAS_VULKAN_RENDERER
+/* ===== source: render/vulkan/util.c ===== */
+#include <vulkan/vulkan.h>
+
+int vulkan_find_mem_type(struct wlr_vk_device *dev,
+		VkMemoryPropertyFlags flags, uint32_t req_bits) {
+	VkPhysicalDeviceMemoryProperties props;
+	vkGetPhysicalDeviceMemoryProperties(dev->phdev, &props);
+
+	for (unsigned i = 0u; i < props.memoryTypeCount; ++i) {
+		if (req_bits & (1 << i)) {
+			if ((props.memoryTypes[i].propertyFlags & flags) == flags) {
+				return i;
+			}
+		}
+	}
+
+	return -1;
+}
+
+const char *vulkan_strerror(VkResult err) {
+#define ERR_STR(r) case VK_ ##r: return #r
+	switch (err) {
+	ERR_STR(SUCCESS);
+	ERR_STR(NOT_READY);
+	ERR_STR(TIMEOUT);
+	ERR_STR(EVENT_SET);
+	ERR_STR(EVENT_RESET);
+	ERR_STR(INCOMPLETE);
+	ERR_STR(ERROR_OUT_OF_HOST_MEMORY);
+	ERR_STR(ERROR_OUT_OF_DEVICE_MEMORY);
+	ERR_STR(ERROR_INITIALIZATION_FAILED);
+	ERR_STR(ERROR_DEVICE_LOST);
+	ERR_STR(ERROR_MEMORY_MAP_FAILED);
+	ERR_STR(ERROR_LAYER_NOT_PRESENT);
+	ERR_STR(ERROR_EXTENSION_NOT_PRESENT);
+	ERR_STR(ERROR_FEATURE_NOT_PRESENT);
+	ERR_STR(ERROR_INCOMPATIBLE_DRIVER);
+	ERR_STR(ERROR_TOO_MANY_OBJECTS);
+	ERR_STR(ERROR_FORMAT_NOT_SUPPORTED);
+	ERR_STR(ERROR_FRAGMENTED_POOL);
+	ERR_STR(ERROR_UNKNOWN);
+	ERR_STR(ERROR_OUT_OF_POOL_MEMORY);
+	ERR_STR(ERROR_INVALID_EXTERNAL_HANDLE);
+	ERR_STR(ERROR_FRAGMENTATION);
+	ERR_STR(ERROR_INVALID_OPAQUE_CAPTURE_ADDRESS);
+	ERR_STR(PIPELINE_COMPILE_REQUIRED_EXT);
+	ERR_STR(ERROR_SURFACE_LOST_KHR);
+	ERR_STR(ERROR_NATIVE_WINDOW_IN_USE_KHR);
+	ERR_STR(SUBOPTIMAL_KHR);
+	ERR_STR(ERROR_OUT_OF_DATE_KHR);
+	ERR_STR(ERROR_INCOMPATIBLE_DISPLAY_KHR);
+	ERR_STR(ERROR_VALIDATION_FAILED_EXT);
+	ERR_STR(ERROR_INVALID_DRM_FORMAT_MODIFIER_PLANE_LAYOUT_EXT);
+	default:
+		return "<unknown>";
+	}
+#undef ERR_STR
+}
+
+void vulkan_change_layout(VkCommandBuffer cb, VkImage img,
+		VkImageLayout ol, VkPipelineStageFlags srcs, VkAccessFlags srca,
+		VkImageLayout nl, VkPipelineStageFlags dsts, VkAccessFlags dsta) {
+	VkImageMemoryBarrier barrier = {
+		.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+		.oldLayout = ol,
+		.newLayout = nl,
+		.image = img,
+		.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+		.subresourceRange.layerCount = 1,
+		.subresourceRange.levelCount = 1,
+		.srcAccessMask = srca,
+		.dstAccessMask = dsta,
+		.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+		.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+	};
+	vkCmdPipelineBarrier(cb, srcs, dsts, 0, 0, NULL, 0, NULL, 1, &barrier);
+}
+
+
+#endif /* WLR_HAS_VULKAN_RENDERER */
+#if WLR_HAS_VULKAN_RENDERER
+/* ===== source: render/vulkan/vulkan.c ===== */
+#if defined(__FreeBSD__)
+#endif
+#include <assert.h>
+#include <fcntl.h>
+#include <math.h>
+#include <stdlib.h>
+#include <stdint.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <unistd.h>
+#include <xf86drm.h>
+#include <xf86drmMode.h>
+#include <vulkan/vulkan.h>
+
+#if defined(__linux__)
+#include <sys/sysmacros.h>
+#endif
+
+static bool WLR_render_vulkan_vulkan_c_check_extension(const VkExtensionProperties *avail,
+		uint32_t avail_len, const char *name) {
+	for (size_t i = 0; i < avail_len; i++) {
+		if (strcmp(avail[i].extensionName, name) == 0) {
+			return true;
+		}
+	}
+	return false;
+}
+
+static VKAPI_ATTR VkBool32 WLR_render_vulkan_vulkan_c_debug_callback(VkDebugUtilsMessageSeverityFlagBitsEXT severity,
+		VkDebugUtilsMessageTypeFlagsEXT type,
+		const VkDebugUtilsMessengerCallbackDataEXT *debug_data,
+		void *data) {
+	// we ignore some of the non-helpful warnings
+	static const char *const ignored[] = {
+		// notifies us that shader output is not consumed since
+		// we use the shared vertex buffer with uv output
+		"UNASSIGNED-CoreValidation-Shader-OutputNotConsumed",
+	};
+
+	if (debug_data->pMessageIdName) {
+		for (unsigned i = 0; i < sizeof(ignored) / sizeof(ignored[0]); ++i) {
+			if (strcmp(debug_data->pMessageIdName, ignored[i]) == 0) {
+				return false;
+			}
+		}
+	}
+
+	enum wlr_log_importance importance;
+	switch (severity) {
+	case VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT:
+	case VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT:
+		importance = WLR_ERROR;
+		break;
+	default:
+	case VK_DEBUG_UTILS_MESSAGE_SEVERITY_INFO_BIT_EXT:
+		importance = WLR_INFO;
+		break;
+	}
+
+	wlr_log(importance, "%s (%s)", debug_data->pMessage,
+		debug_data->pMessageIdName);
+	if (debug_data->queueLabelCount > 0) {
+		const char *name = debug_data->pQueueLabels[0].pLabelName;
+		if (name) {
+			wlr_log(importance, "    last label '%s'", name);
+		}
+	}
+
+	for (unsigned i = 0; i < debug_data->objectCount; ++i) {
+		if (debug_data->pObjects[i].pObjectName) {
+			wlr_log(importance, "    involving '%s'", debug_data->pMessage);
+		}
+	}
+
+	return false;
+}
+
+struct wlr_vk_instance *vulkan_instance_create(bool debug) {
+
+	uint32_t avail_extc = 0;
+	VkResult res;
+	res = vkEnumerateInstanceExtensionProperties(NULL, &avail_extc, NULL);
+	if ((res != VK_SUCCESS) || (avail_extc == 0)) {
+		wlr_vk_error("Could not enumerate instance extensions (1)", res);
+		return NULL;
+	}
+
+	VkExtensionProperties avail_ext_props[avail_extc + 1];
+	res = vkEnumerateInstanceExtensionProperties(NULL, &avail_extc,
+		avail_ext_props);
+	if (res != VK_SUCCESS) {
+		wlr_vk_error("Could not enumerate instance extensions (2)", res);
+		return NULL;
+	}
+
+	for (size_t j = 0; j < avail_extc; ++j) {
+		wlr_log(WLR_DEBUG, "Vulkan instance extension %s v%"PRIu32,
+			avail_ext_props[j].extensionName, avail_ext_props[j].specVersion);
+	}
+
+	struct wlr_vk_instance *ini = calloc(1, sizeof(*ini));
+	if (!ini) {
+		wlr_log_errno(WLR_ERROR, "allocation failed");
+		return NULL;
+	}
+
+	size_t extensions_len = 0;
+	const char *extensions[8] = {0};
+	extensions[extensions_len++] = VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME;
+	extensions[extensions_len++] = VK_KHR_EXTERNAL_SEMAPHORE_CAPABILITIES_EXTENSION_NAME;
+	extensions[extensions_len++] = VK_KHR_EXTERNAL_MEMORY_CAPABILITIES_EXTENSION_NAME;
+
+	for (size_t i = 0; i < extensions_len; i++) {
+		if (!WLR_render_vulkan_vulkan_c_check_extension(avail_ext_props, avail_extc, extensions[i])) {
+			wlr_log(WLR_ERROR, "vulkan: required instance extension %s not found",
+				extensions[i]);
+			goto error;
+		}
+	}
+
+	bool debug_utils_found = false;
+	if (debug && WLR_render_vulkan_vulkan_c_check_extension(avail_ext_props, avail_extc,
+			VK_EXT_DEBUG_UTILS_EXTENSION_NAME)) {
+		debug_utils_found = true;
+		extensions[extensions_len++] = VK_EXT_DEBUG_UTILS_EXTENSION_NAME;
+	}
+
+	assert(extensions_len <= sizeof(extensions) / sizeof(extensions[0]));
+
+	VkApplicationInfo application_info = {
+		.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO,
+		.pEngineName = "wlroots",
+		.engineVersion = WLR_VERSION_NUM,
+		.apiVersion = VK_API_VERSION_1_0,
+	};
+
+	VkInstanceCreateInfo instance_info = {
+		.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO,
+		.pApplicationInfo = &application_info,
+		.enabledExtensionCount = extensions_len,
+		.ppEnabledExtensionNames = extensions,
+		.enabledLayerCount = 0,
+		.ppEnabledLayerNames = NULL,
+	};
+
+	VkDebugUtilsMessageSeverityFlagsEXT severity =
+		// VK_DEBUG_UTILS_MESSAGE_SEVERITY_INFO_BIT_EXT |
+		VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT |
+		VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT;
+	VkDebugUtilsMessageTypeFlagsEXT types =
+		// VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT |
+		VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT |
+		VK_DEBUG_UTILS_MESSAGE_TYPE_PERFORMANCE_BIT_EXT;
+
+	VkDebugUtilsMessengerCreateInfoEXT debug_info = {
+		.sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT,
+		.messageSeverity = severity,
+		.messageType = types,
+		.pfnUserCallback = &WLR_render_vulkan_vulkan_c_debug_callback,
+		.pUserData = ini,
+	};
+
+	if (debug_utils_found) {
+		// already adding the debug utils messenger extension to
+		// instance creation gives us additional information during
+		// instance creation and destruction, can be useful for debugging
+		// layers/extensions not being found.
+		instance_info.pNext = &debug_info;
+	}
+
+	res = vkCreateInstance(&instance_info, NULL, &ini->instance);
+	if (res != VK_SUCCESS) {
+		wlr_vk_error("Could not create instance", res);
+		goto error;
+	}
+
+	if (debug_utils_found) {
+		ini->api.createDebugUtilsMessengerEXT =
+			(PFN_vkCreateDebugUtilsMessengerEXT) vkGetInstanceProcAddr(
+				ini->instance, "vkCreateDebugUtilsMessengerEXT");
+		ini->api.destroyDebugUtilsMessengerEXT =
+			(PFN_vkDestroyDebugUtilsMessengerEXT) vkGetInstanceProcAddr(
+				ini->instance, "vkDestroyDebugUtilsMessengerEXT");
+
+		if (ini->api.createDebugUtilsMessengerEXT) {
+			ini->api.createDebugUtilsMessengerEXT(ini->instance,
+				&debug_info, NULL, &ini->messenger);
+		} else {
+			wlr_log(WLR_ERROR, "vkCreateDebugUtilsMessengerEXT not found");
+		}
+	}
+
+	return ini;
+
+error:
+	vulkan_instance_destroy(ini);
+	return NULL;
+}
+
+void vulkan_instance_destroy(struct wlr_vk_instance *ini) {
+	if (!ini) {
+		return;
+	}
+
+	if (ini->messenger && ini->api.destroyDebugUtilsMessengerEXT) {
+		ini->api.destroyDebugUtilsMessengerEXT(ini->instance,
+			ini->messenger, NULL);
+	}
+
+	if (ini->instance) {
+		vkDestroyInstance(ini->instance, NULL);
+	}
+
+	free(ini);
+}
+
+static void WLR_render_vulkan_vulkan_c_log_phdev(const VkPhysicalDeviceProperties *props) {
+	uint32_t vv_major = VK_VERSION_MAJOR(props->apiVersion);
+	uint32_t vv_minor = VK_VERSION_MINOR(props->apiVersion);
+	uint32_t vv_patch = VK_VERSION_PATCH(props->apiVersion);
+
+	uint32_t dv_major = VK_VERSION_MAJOR(props->driverVersion);
+	uint32_t dv_minor = VK_VERSION_MINOR(props->driverVersion);
+	uint32_t dv_patch = VK_VERSION_PATCH(props->driverVersion);
+
+	const char *dev_type = "unknown";
+	switch (props->deviceType) {
+	case VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU:
+		dev_type = "integrated";
+		break;
+	case VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU:
+		dev_type = "discrete";
+		break;
+	case VK_PHYSICAL_DEVICE_TYPE_CPU:
+		dev_type = "cpu";
+		break;
+	case VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU:
+		dev_type = "vgpu";
+		break;
+	default:
+		break;
+	}
+
+	wlr_log(WLR_INFO, "Vulkan device: '%s'", props->deviceName);
+	wlr_log(WLR_INFO, "  Device type: '%s'", dev_type);
+	wlr_log(WLR_INFO, "  Supported API version: %u.%u.%u", vv_major, vv_minor, vv_patch);
+	wlr_log(WLR_INFO, "  Driver version: %u.%u.%u", dv_major, dv_minor, dv_patch);
+}
+
+struct wlr_vk_phdev_info {
+	VkPhysicalDeviceType type;
+	char name[VK_MAX_PHYSICAL_DEVICE_NAME_SIZE];
+
+	bool has_drm, has_render;
+	dev_t primary_devid, render_devid;
+};
+
+VkPhysicalDevice vulkan_find_drm_phdev(struct wlr_vk_instance *ini, int drm_fd) {
+	VkResult res;
+	uint32_t num_phdevs;
+
+	res = vkEnumeratePhysicalDevices(ini->instance, &num_phdevs, NULL);
+	if (res != VK_SUCCESS) {
+		wlr_vk_error("Could not retrieve physical devices", res);
+		return VK_NULL_HANDLE;
+	}
+
+	VkPhysicalDevice phdevs[1 + num_phdevs];
+	res = vkEnumeratePhysicalDevices(ini->instance, &num_phdevs, phdevs);
+	if (res != VK_SUCCESS) {
+		wlr_vk_error("Could not retrieve physical devices", res);
+		return VK_NULL_HANDLE;
+	}
+
+	struct wlr_vk_phdev_info devices[1 + num_phdevs];
+	for (uint32_t i = 0; i < num_phdevs; ++i) {
+		VkPhysicalDevice phdev = phdevs[i];
+
+		VkPhysicalDeviceProperties phdev_props;
+		vkGetPhysicalDeviceProperties(phdev, &phdev_props);
+		WLR_render_vulkan_vulkan_c_log_phdev(&phdev_props);
+
+		// check for extensions
+		uint32_t avail_extc = 0;
+		res = vkEnumerateDeviceExtensionProperties(phdev, NULL,
+			&avail_extc, NULL);
+		if ((res != VK_SUCCESS) || (avail_extc == 0)) {
+			wlr_vk_error("  Could not enumerate device extensions", res);
+			continue;
+		}
+
+		VkExtensionProperties avail_ext_props[avail_extc + 1];
+		res = vkEnumerateDeviceExtensionProperties(phdev, NULL,
+			&avail_extc, avail_ext_props);
+		if (res != VK_SUCCESS) {
+			wlr_vk_error("  Could not enumerate device extensions", res);
+			continue;
+		}
+
+		bool has_drm_props = WLR_render_vulkan_vulkan_c_check_extension(avail_ext_props, avail_extc,
+			VK_EXT_PHYSICAL_DEVICE_DRM_EXTENSION_NAME);
+		bool has_driver_props = WLR_render_vulkan_vulkan_c_check_extension(avail_ext_props, avail_extc,
+			VK_KHR_DRIVER_PROPERTIES_EXTENSION_NAME);
+
+		VkPhysicalDeviceProperties2 props = {
+			.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2,
+		};
+
+		VkPhysicalDeviceDrmPropertiesEXT drm_props = {
+			.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRM_PROPERTIES_EXT,
+		};
+		if (has_drm_props) {
+			drm_props.pNext = props.pNext;
+			props.pNext = &drm_props;
+		}
+
+		VkPhysicalDeviceDriverPropertiesKHR driver_props = {
+			.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES,
+		};
+		if (has_driver_props) {
+			driver_props.pNext = props.pNext;
+			props.pNext = &driver_props;
+		}
+
+		vkGetPhysicalDeviceProperties2(phdev, &props);
+
+		if (has_driver_props) {
+			wlr_log(WLR_INFO, "  Driver name: %s (%s)", driver_props.driverName, driver_props.driverInfo);
+		}
+
+		struct wlr_vk_phdev_info info = {
+			.type = phdev_props.deviceType,
+			.has_drm = has_drm_props,
+		};
+		memcpy(info.name, phdev_props.deviceName, sizeof(phdev_props.deviceName));
+		if (has_drm_props) {
+			info.has_render = drm_props.hasRender;
+			info.primary_devid = makedev(drm_props.primaryMajor, drm_props.primaryMinor);
+			info.render_devid = makedev(drm_props.renderMajor, drm_props.renderMinor);
+		}
+		devices[i] = info;
+	}
+
+	// Find a Vulkan device matching the DRM device's dev_t
+	struct stat drm_stat = {0};
+	if (drm_fd >= 0 && fstat(drm_fd, &drm_stat) != 0) {
+		wlr_log_errno(WLR_ERROR, "fstat failed");
+		return VK_NULL_HANDLE;
+	}
+
+	for (size_t i = 0; i < num_phdevs; ++i) {
+		VkPhysicalDevice phdev = phdevs[i];
+		const struct wlr_vk_phdev_info *info = &devices[i];
+
+		bool found;
+		if (drm_fd >= 0) {
+			if (!info->has_drm) {
+				wlr_log(WLR_DEBUG, "  Ignoring physical device \"%s\": "
+					"VK_EXT_physical_device_drm not supported", info->name);
+				continue;
+			}
+
+			found = info->primary_devid == drm_stat.st_rdev || info->render_devid == drm_stat.st_rdev;
+		} else {
+			found = info->type == VK_PHYSICAL_DEVICE_TYPE_CPU;
+		}
+
+		if (found) {
+			wlr_log(WLR_INFO, "Found matching Vulkan physical device: %s", info->name);
+			return phdev;
+		}
+	}
+
+	// If the DRM device we're interested in uses the platform bus, is
+	// KMS-capable, and has no render node associated, search for a sibling
+	// render-capable platform bus device. The platform bus is a good enough
+	// hint that these two devices should be compatible.
+	drmDevice *drm_dev = NULL;
+	if (drmGetDevice2(drm_fd, 0, &drm_dev) != 0) {
+		wlr_log(WLR_ERROR, "drmGetDevice2() failed");
+		return VK_NULL_HANDLE;
+	}
+	bool is_platform_lone_kms = drm_dev->bustype == DRM_BUS_PLATFORM &&
+		!(drm_dev->available_nodes & (1 << DRM_NODE_RENDER)) && drmIsKMS(drm_fd);
+	drmFreeDevice(&drm_dev);
+	if (!is_platform_lone_kms) {
+		return VK_NULL_HANDLE;
+	}
+
+	for (size_t i = 0; i < num_phdevs; ++i) {
+		VkPhysicalDevice phdev = phdevs[i];
+		const struct wlr_vk_phdev_info *info = &devices[i];
+
+		if (!info->has_render) {
+			continue;
+		}
+
+		drmDevice *drm_dev = NULL;
+		if (drmGetDeviceFromDevId(info->render_devid, 0, &drm_dev) != 0) {
+			wlr_log(WLR_ERROR, "drmGetDeviceFromDevId() failed");
+			return VK_NULL_HANDLE;
+		}
+
+		if (drm_dev->bustype == DRM_BUS_PLATFORM) {
+			wlr_log(WLR_INFO, "Found Vulkan physical device on platform bus: %s", info->name);
+			drmFreeDevice(&drm_dev);
+			return phdev;
+		}
+
+		drmFreeDevice(&drm_dev);
+	}
+
+	return VK_NULL_HANDLE;
+}
+
+int vulkan_open_phdev_drm_fd(VkPhysicalDevice phdev) {
+	// vulkan_find_drm_phdev() already checks that VK_EXT_physical_device_drm
+	// is supported
+	VkPhysicalDeviceDrmPropertiesEXT drm_props = {
+		.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRM_PROPERTIES_EXT,
+	};
+	VkPhysicalDeviceProperties2 props = {
+		.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2,
+		.pNext = &drm_props,
+	};
+	vkGetPhysicalDeviceProperties2(phdev, &props);
+
+	dev_t devid;
+	if (drm_props.hasRender) {
+		devid = makedev(drm_props.renderMajor, drm_props.renderMinor);
+	} else if (drm_props.hasPrimary) {
+		devid = makedev(drm_props.primaryMajor, drm_props.primaryMinor);
+	} else {
+		wlr_log(WLR_INFO, "Physical device is missing both render and primary nodes");
+		return -1;
+	}
+
+	drmDevice *device = NULL;
+	if (drmGetDeviceFromDevId(devid, 0, &device) != 0) {
+		wlr_log_errno(WLR_ERROR, "drmGetDeviceFromDevId failed");
+		return -1;
+	}
+
+	const char *name = NULL;
+	if (device->available_nodes & (1 << DRM_NODE_RENDER)) {
+		name = device->nodes[DRM_NODE_RENDER];
+	} else {
+		assert(device->available_nodes & (1 << DRM_NODE_PRIMARY));
+		name = device->nodes[DRM_NODE_PRIMARY];
+		wlr_log(WLR_DEBUG, "DRM device %s has no render node, "
+			"falling back to primary node", name);
+	}
+
+	int drm_fd = open(name, O_RDWR | O_NONBLOCK | O_CLOEXEC);
+	if (drm_fd < 0) {
+		wlr_log_errno(WLR_ERROR, "Failed to open DRM node %s", name);
+	}
+	drmFreeDevice(&device);
+	return drm_fd;
+}
+
+static void WLR_render_vulkan_vulkan_c_load_device_proc(struct wlr_vk_device *dev, const char *name,
+		void *proc_ptr) {
+	void *proc = (void *)vkGetDeviceProcAddr(dev->dev, name);
+	if (proc == NULL) {
+		abort();
+	}
+	*(void **)proc_ptr = proc;
+}
+
+struct wlr_vk_device *vulkan_device_create(struct wlr_vk_instance *ini,
+		VkPhysicalDevice phdev) {
+	VkResult res;
+
+	uint32_t avail_extc = 0;
+	res = vkEnumerateDeviceExtensionProperties(phdev, NULL,
+		&avail_extc, NULL);
+	if (res != VK_SUCCESS || avail_extc == 0) {
+		wlr_vk_error("Could not enumerate device extensions (1)", res);
+		return NULL;
+	}
+
+	VkExtensionProperties avail_ext_props[avail_extc + 1];
+	res = vkEnumerateDeviceExtensionProperties(phdev, NULL,
+		&avail_extc, avail_ext_props);
+	if (res != VK_SUCCESS) {
+		wlr_vk_error("Could not enumerate device extensions (2)", res);
+		return NULL;
+	}
+
+	for (size_t j = 0; j < avail_extc; ++j) {
+		wlr_log(WLR_DEBUG, "Vulkan device extension %s v%"PRIu32,
+			avail_ext_props[j].extensionName, avail_ext_props[j].specVersion);
+	}
+
+	struct wlr_vk_device *dev = calloc(1, sizeof(*dev));
+	if (!dev) {
+		wlr_log_errno(WLR_ERROR, "allocation failed");
+		return NULL;
+	}
+
+	dev->phdev = phdev;
+	dev->instance = ini;
+	dev->drm_fd = -1;
+
+	// For dmabuf import we require at least the external_memory_fd,
+	// external_memory_dma_buf, queue_family_foreign,
+	// image_drm_format_modifier, and image_format_list extensions.
+	// The size is set to a large number to allow for other conditional
+	// extensions before the device is created
+	const char *extensions[32] = {0};
+	size_t extensions_len = 0;
+	extensions[extensions_len++] = VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME;
+	extensions[extensions_len++] = VK_KHR_IMAGE_FORMAT_LIST_EXTENSION_NAME; // or vulkan 1.2
+	extensions[extensions_len++] = VK_EXT_EXTERNAL_MEMORY_DMA_BUF_EXTENSION_NAME;
+	extensions[extensions_len++] = VK_EXT_QUEUE_FAMILY_FOREIGN_EXTENSION_NAME;
+	extensions[extensions_len++] = VK_EXT_IMAGE_DRM_FORMAT_MODIFIER_EXTENSION_NAME;
+	extensions[extensions_len++] = VK_KHR_TIMELINE_SEMAPHORE_EXTENSION_NAME; // or vulkan 1.2
+	extensions[extensions_len++] = VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME; // or vulkan 1.3
+	extensions[extensions_len++] = VK_KHR_EXTERNAL_MEMORY_EXTENSION_NAME; // or vulkan 1.1
+	extensions[extensions_len++] = VK_KHR_BIND_MEMORY_2_EXTENSION_NAME; // or vulkan 1.1
+	extensions[extensions_len++] = VK_KHR_SAMPLER_YCBCR_CONVERSION_EXTENSION_NAME; // or vulkan 1.1
+	extensions[extensions_len++] = VK_KHR_EXTERNAL_SEMAPHORE_EXTENSION_NAME; // or vulkan 1.1
+	extensions[extensions_len++] = VK_KHR_MAINTENANCE_1_EXTENSION_NAME; // or vulkan 1.1
+	extensions[extensions_len++] = VK_KHR_GET_MEMORY_REQUIREMENTS_2_EXTENSION_NAME; // or vulkan 1.1
+
+	for (size_t i = 0; i < extensions_len; i++) {
+		if (!WLR_render_vulkan_vulkan_c_check_extension(avail_ext_props, avail_extc, extensions[i])) {
+			wlr_log(WLR_ERROR, "vulkan: required device extension %s not found",
+				extensions[i]);
+			goto error;
+		}
+	}
+
+	{
+		uint32_t qfam_count;
+		vkGetPhysicalDeviceQueueFamilyProperties(phdev, &qfam_count, NULL);
+		assert(qfam_count > 0);
+		VkQueueFamilyProperties queue_props[qfam_count];
+		vkGetPhysicalDeviceQueueFamilyProperties(phdev, &qfam_count,
+			queue_props);
+
+		bool graphics_found = false;
+		for (unsigned i = 0u; i < qfam_count; ++i) {
+			graphics_found = queue_props[i].queueFlags & VK_QUEUE_GRAPHICS_BIT;
+			if (graphics_found) {
+				dev->queue_family = i;
+				dev->timestamp_valid_bits = queue_props[i].timestampValidBits;
+				break;
+			}
+		}
+		assert(graphics_found);
+
+		VkPhysicalDeviceProperties phdev_props;
+		vkGetPhysicalDeviceProperties(phdev, &phdev_props);
+		dev->timestamp_period = phdev_props.limits.timestampPeriod;
+	}
+
+	bool exportable_semaphore = false, importable_semaphore = false;
+	bool has_external_semaphore_fd =
+		WLR_render_vulkan_vulkan_c_check_extension(avail_ext_props, avail_extc, VK_KHR_EXTERNAL_SEMAPHORE_FD_EXTENSION_NAME);
+	if (has_external_semaphore_fd) {
+		const VkPhysicalDeviceExternalSemaphoreInfo ext_semaphore_info = {
+			.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_SEMAPHORE_INFO,
+			.handleType = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT,
+		};
+		VkExternalSemaphoreProperties ext_semaphore_props = {
+			.sType = VK_STRUCTURE_TYPE_EXTERNAL_SEMAPHORE_PROPERTIES,
+		};
+		vkGetPhysicalDeviceExternalSemaphoreProperties(phdev,
+			&ext_semaphore_info, &ext_semaphore_props);
+		exportable_semaphore = ext_semaphore_props.externalSemaphoreFeatures &
+			VK_EXTERNAL_SEMAPHORE_FEATURE_EXPORTABLE_BIT;
+		importable_semaphore = ext_semaphore_props.externalSemaphoreFeatures &
+			VK_EXTERNAL_SEMAPHORE_FEATURE_IMPORTABLE_BIT;
+		extensions[extensions_len++] = VK_KHR_EXTERNAL_SEMAPHORE_FD_EXTENSION_NAME;
+	}
+	if (!exportable_semaphore) {
+		wlr_log(WLR_DEBUG, "VkSemaphore is not exportable to a sync_file");
+	}
+	if (!importable_semaphore) {
+		wlr_log(WLR_DEBUG, "VkSemaphore is not importable from a sync_file");
+	}
+
+	bool dmabuf_sync_file_import_export = dmabuf_check_sync_file_import_export();
+	if (!dmabuf_sync_file_import_export) {
+		wlr_log(WLR_DEBUG, "DMA-BUF sync_file import/export not supported");
+	}
+
+	dev->sync_file_import_export = exportable_semaphore && importable_semaphore;
+	dev->implicit_sync_interop =
+		exportable_semaphore && importable_semaphore && dmabuf_sync_file_import_export;
+	if (dev->implicit_sync_interop) {
+		wlr_log(WLR_DEBUG, "Implicit sync interop supported");
+	} else {
+		wlr_log(WLR_INFO, "Implicit sync interop not supported, "
+			"falling back to blocking");
+	}
+
+	VkPhysicalDeviceSamplerYcbcrConversionFeatures phdev_sampler_ycbcr_features = {
+		.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SAMPLER_YCBCR_CONVERSION_FEATURES,
+	};
+	VkPhysicalDeviceFeatures2 phdev_features = {
+		.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,
+		.pNext = &phdev_sampler_ycbcr_features,
+	};
+	vkGetPhysicalDeviceFeatures2(phdev, &phdev_features);
+
+	dev->sampler_ycbcr_conversion = phdev_sampler_ycbcr_features.samplerYcbcrConversion;
+	wlr_log(WLR_DEBUG, "Sampler YCbCr conversion %s",
+		dev->sampler_ycbcr_conversion ? "supported" : "not supported");
+
+	const float prio = 1.f;
+	VkDeviceQueueCreateInfo qinfo = {
+		.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
+		.queueFamilyIndex = dev->queue_family,
+		.queueCount = 1,
+		.pQueuePriorities = &prio,
+	};
+
+	VkDeviceQueueGlobalPriorityCreateInfoEXT global_priority;
+	bool has_global_priority = WLR_render_vulkan_vulkan_c_check_extension(avail_ext_props, avail_extc,
+		VK_EXT_GLOBAL_PRIORITY_EXTENSION_NAME);
+	if (has_global_priority) {
+		// If global priorities are supported, request a high-priority context
+		global_priority = (VkDeviceQueueGlobalPriorityCreateInfoEXT){
+			.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_GLOBAL_PRIORITY_CREATE_INFO_EXT,
+			.globalPriority = VK_QUEUE_GLOBAL_PRIORITY_HIGH_EXT,
+		};
+		qinfo.pNext = &global_priority;
+		extensions[extensions_len++] = VK_EXT_GLOBAL_PRIORITY_EXTENSION_NAME;
+		wlr_log(WLR_DEBUG, "Requesting a high-priority device queue");
+	} else {
+		wlr_log(WLR_DEBUG, "Global priorities are not supported, "
+			"falling back to regular queue priority");
+	}
+
+	VkPhysicalDeviceSamplerYcbcrConversionFeatures sampler_ycbcr_features = {
+		.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SAMPLER_YCBCR_CONVERSION_FEATURES,
+		.samplerYcbcrConversion = dev->sampler_ycbcr_conversion,
+	};
+	VkPhysicalDeviceSynchronization2FeaturesKHR sync2_features = {
+		.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES_KHR,
+		.pNext = &sampler_ycbcr_features,
+		.synchronization2 = VK_TRUE,
+	};
+	VkPhysicalDeviceTimelineSemaphoreFeaturesKHR timeline_features = {
+		.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TIMELINE_SEMAPHORE_FEATURES_KHR,
+		.pNext = &sync2_features,
+		.timelineSemaphore = VK_TRUE,
+	};
+	VkDeviceCreateInfo dev_info = {
+		.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
+		.pNext = &timeline_features,
+		.queueCreateInfoCount = 1u,
+		.pQueueCreateInfos = &qinfo,
+		.enabledExtensionCount = extensions_len,
+		.ppEnabledExtensionNames = extensions,
+	};
+
+	assert(extensions_len <= sizeof(extensions) / sizeof(extensions[0]));
+
+	res = vkCreateDevice(phdev, &dev_info, NULL, &dev->dev);
+
+	if (has_global_priority && (res == VK_ERROR_NOT_PERMITTED_EXT ||
+			res == VK_ERROR_INITIALIZATION_FAILED)) {
+		// Try to recover from the driver denying a global priority queue
+		wlr_log(WLR_DEBUG, "Failed to obtain a high-priority device queue, "
+			"falling back to regular queue priority");
+		qinfo.pNext = NULL;
+		res = vkCreateDevice(phdev, &dev_info, NULL, &dev->dev);
+	}
+
+	if (res != VK_SUCCESS) {
+		wlr_vk_error("Failed to create vulkan device", res);
+		goto error;
+	}
+
+	vkGetDeviceQueue(dev->dev, dev->queue_family, 0, &dev->queue);
+
+	WLR_render_vulkan_vulkan_c_load_device_proc(dev, "vkGetMemoryFdPropertiesKHR",
+		&dev->api.vkGetMemoryFdPropertiesKHR);
+	WLR_render_vulkan_vulkan_c_load_device_proc(dev, "vkWaitSemaphoresKHR", &dev->api.vkWaitSemaphoresKHR);
+	WLR_render_vulkan_vulkan_c_load_device_proc(dev, "vkGetSemaphoreCounterValueKHR",
+		&dev->api.vkGetSemaphoreCounterValueKHR);
+	WLR_render_vulkan_vulkan_c_load_device_proc(dev, "vkQueueSubmit2KHR", &dev->api.vkQueueSubmit2KHR);
+	WLR_render_vulkan_vulkan_c_load_device_proc(dev, "vkBindImageMemory2KHR", &dev->api.vkBindImageMemory2KHR);
+	WLR_render_vulkan_vulkan_c_load_device_proc(dev, "vkCreateSamplerYcbcrConversionKHR", &dev->api.vkCreateSamplerYcbcrConversionKHR);
+	WLR_render_vulkan_vulkan_c_load_device_proc(dev, "vkDestroySamplerYcbcrConversionKHR", &dev->api.vkDestroySamplerYcbcrConversionKHR);
+	WLR_render_vulkan_vulkan_c_load_device_proc(dev, "vkGetImageMemoryRequirements2KHR", &dev->api.vkGetImageMemoryRequirements2KHR);
+
+	if (has_external_semaphore_fd) {
+		WLR_render_vulkan_vulkan_c_load_device_proc(dev, "vkGetSemaphoreFdKHR", &dev->api.vkGetSemaphoreFdKHR);
+		WLR_render_vulkan_vulkan_c_load_device_proc(dev, "vkImportSemaphoreFdKHR", &dev->api.vkImportSemaphoreFdKHR);
+	}
+
+	size_t max_fmts;
+	const struct wlr_vk_format *fmts = vulkan_get_format_list(&max_fmts);
+	dev->format_props = calloc(max_fmts, sizeof(*dev->format_props));
+	if (!dev->format_props) {
+		wlr_log_errno(WLR_ERROR, "allocation failed");
+		goto error;
+	}
+
+	wlr_log(WLR_DEBUG, "Supported Vulkan formats:");
+	for (unsigned i = 0u; i < max_fmts; ++i) {
+		vulkan_format_props_query(dev, &fmts[i]);
+	}
+
+	return dev;
+
+error:
+	vulkan_device_destroy(dev);
+	return NULL;
+}
+
+void vulkan_device_destroy(struct wlr_vk_device *dev) {
+	if (!dev) {
+		return;
+	}
+
+	if (dev->dev) {
+		vkDestroyDevice(dev->dev, NULL);
+	}
+
+	if (dev->drm_fd >= 0) {
+		close(dev->drm_fd);
+	}
+
+	wlr_drm_format_set_finish(&dev->dmabuf_render_formats);
+	wlr_drm_format_set_finish(&dev->dmabuf_texture_formats);
+	wlr_drm_format_set_finish(&dev->shm_texture_formats);
+
+	for (unsigned i = 0u; i < dev->format_prop_count; ++i) {
+		vulkan_format_props_finish(&dev->format_props[i]);
+	}
+
+	free(dev->format_props);
+	free(dev);
+}
+
+
 #if defined(__GNUC__) && !defined(__clang__)
 #pragma GCC diagnostic pop
 #endif
+#endif /* WLR_HAS_VULKAN_RENDERER */

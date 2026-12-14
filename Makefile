@@ -3,45 +3,15 @@
 
 include config.mk
 
-AMALG = amalgamate.py
-SCAN  = scan.py
-
-WLR_SRCS = $(shell find wlroots -type f \( -name '*.c' -o -name '*.h' -o -name '*.xml' -o -name '*.sh' \) 2>/dev/null)
-
 # wayland-server/wlroots deps for greeter mode, wayland-client for lockscreen mode
 PKGS = wayland-server wayland-client xkbcommon libinput pixman-1 libdrm egl gbm glesv2 \
        libudev libseat libdisplay-info libliftoff cairo pangocairo pango harfbuzz glib-2.0
 
-ifneq ($(XWAYLAND)$(X11_BACKEND),)
-PKGS += xcb xcb-dri3 xcb-present xcb-render xcb-renderutil xcb-shm xcb-xfixes \
-        xcb-xinput xcb-composite xcb-ewmh xcb-icccm xcb-res xcb-shape
-endif
-
-ifneq ($(VULKAN),)
-PKGS += vulkan
-endif
-
-# Only toggles explicitly set on the command line or in the environment
-# override config.mk; plain config.mk assignments are read by amalgamate.py.
-AMALG_TOGGLES =
-ifneq ($(filter command line environment,$(origin XWAYLAND)),)
-AMALG_TOGGLES += XWAYLAND='$(XWAYLAND)'
-endif
-ifneq ($(filter command line environment,$(origin X11_BACKEND)),)
-AMALG_TOGGLES += X11_BACKEND='$(X11_BACKEND)'
-endif
-ifneq ($(filter command line environment,$(origin VULKAN)),)
-AMALG_TOGGLES += VULKAN='$(VULKAN)'
-endif
-
-CFLAGS += $(shell $(PKG_CONFIG) --cflags $(PKGS)) -I. -Iamalgamate-build/include -Iwlroots/include -Ibuild/proto
+CFLAGS += $(shell $(PKG_CONFIG) --cflags $(PKGS)) -I. -Ibuild/proto
 LDFLAGS += $(shell $(PKG_CONFIG) --libs $(PKGS)) -lm -lpam -lrt -lpthread
 
 WAYLAND_SCANNER ?= wayland-scanner
 WAYLAND_PROTOCOLS := $(shell $(PKG_CONFIG) --variable=pkgdatadir wayland-protocols)
-HW_DATA_DIR := $(shell $(PKG_CONFIG) --variable=pkgdatadir hwdata 2>/dev/null)
-PNP_IDS := $(if $(HW_DATA_DIR),$(wildcard $(HW_DATA_DIR)/pnp.ids),)
-WLP_XMLS := $(if $(WAYLAND_PROTOCOLS),$(shell find $(WAYLAND_PROTOCOLS) -type f -name '*.xml' 2>/dev/null),)
 PAMDIR = $(DESTDIR)$(SYSCONFDIR)/pam.d
 
 PROTO_GEN_DIR = build/proto
@@ -52,27 +22,7 @@ CLIENT_PROTOS = \
 
 SRCS = jtgreeter.c lock.c ui.c
 
-all: wlroots.c jtgreeter jtgreeterctl
-
-amalgamate: wlroots.c
-
-TIDY        = clang-tidy
-TIDY_CHECKS = -*,bugprone-macro-parentheses,bugprone-macro-repeated-side-effects,performance-type-promotion-in-math-fn,readability-inconsistent-declaration-parameter-name
-
-define tidy_wlroots
-	@if [ -n "$(TIDY)" ] && command -v $(TIDY) >/dev/null 2>&1; then \
-		echo "clang-tidy: auto-fixing wlroots.c"; \
-		$(TIDY) -quiet -fix -checks='$(TIDY_CHECKS)' \
-			--header-filter='a^' wlroots.c -- \
-			$(CFLAGS) || exit 1; \
-	else \
-		echo "clang-tidy not found; skipping wlroots.c auto-fix pass"; \
-	fi
-endef
-
-wlroots.c: jtgreeter.c config.mk $(AMALG) $(SCAN) $(WLR_SRCS) $(WLP_XMLS) $(PNP_IDS)
-	$(AMALG_TOGGLES) PKG_CONFIG='$(PKG_CONFIG)' python3 $(AMALG)
-	$(tidy_wlroots)
+all: jtgreeter jtgreeterctl
 
 $(PROTO_GEN_DIR)/ext-session-lock-v1-client-protocol.h: $(WAYLAND_PROTOCOLS)/staging/ext-session-lock/ext-session-lock-v1.xml
 	@mkdir -p $(PROTO_GEN_DIR)
@@ -230,7 +180,5 @@ clean:
 	rm -rf build jtgreeter jtgreeterctl
 
 distclean: clean
-	rm -f wlroots.c
-	rm -rf amalgamate-build
 
-.PHONY: all install greeter uninstall clean distclean amalgamate
+.PHONY: all install greeter uninstall clean distclean

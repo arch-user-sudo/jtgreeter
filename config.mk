@@ -9,9 +9,6 @@ STRIP ?= strip
 
 # Feature toggles for wlroots amalgamation (read by amalgamate.py)
 # Greeter needs DRM + libinput + session; no X11/XWayland/Vulkan by default.
-#XWAYLAND =
-#X11_BACKEND =
-#VULKAN =
 
 CFLAGS ?= -O2 -g -std=c11 -Wall -Wextra
 CFLAGS += -DWLR_USE_UNSTABLE
