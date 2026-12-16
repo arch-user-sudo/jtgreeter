@@ -11,7 +11,598 @@
 #include <drm_fourcc.h>
 #include <xkbcommon/xkbcommon.h>
 
-#include "ui.h"
+
+#define _GNU_SOURCE
+#include <cairo/cairo.h>
+#include <pango/pangocairo.h>
+#include <security/pam_appl.h>
+
+#include <math.h>
+#include <pwd.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#include <sys/types.h>
+#include <time.h>
+#include <unistd.h>
+
+#define FONT_FAMILY_DEFAULT "Monospace"
+/* Shared interface font from /etc/jt/fonts.conf, loaded by ui_init(). */
+extern char jt_font_family[128];
+#ifndef PI
+#define PI 3.14159265358979323846
+#endif
+
+#define R_(h) ((((h) >> 16) & 0xFF) / 255.0)
+#define G_(h) ((((h) >> 8) & 0xFF) / 255.0)
+#define B_(h) (((h) & 0xFF) / 255.0)
+
+#define C_BG        0x030303
+#define C_FG        0xFFFFFF
+#define C_DIM       0x8C8C8C
+#define C_FAINT     0x5C5C5C
+#define C_BORDER    0x404040
+#define C_GREEN     0x66B366
+#define C_RED       0xD05C5C
+
+extern unsigned accent_rgb;
+extern unsigned accent_hi_rgb;
+extern unsigned accent_lo_rgb;
+extern unsigned on_accent_rgb;
+extern unsigned accent_base_rgb;
+extern int rainbow_mode;
+extern double rainbow_start;
+
+/* Shared /etc/jt/rainbow.conf state.  These live at file scope (not as inline
+ * statics) so both the greeter and lock loops see the same mtime snapshot. */
+extern time_t rainbow_conf_sec;
+extern long rainbow_conf_nsec;
+extern off_t rainbow_conf_size;
+int rainbow_load_default(void);
+void rainbow_conf_snapshot(void);
+int rainbow_poll_config(void);
+
+#define C_ACCENT    accent_rgb
+#define C_ACCENT_HI accent_hi_rgb
+#define C_ACCENT_LO accent_lo_rgb
+#define C_ON_ACCENT on_accent_rgb
+
+enum { ALIGN_LEFT, ALIGN_CENTER, ALIGN_RIGHT };
+enum { FIELD_USER = 0, FIELD_PASS = 1 };
+
+#define UI_MAX_SESSIONS 16
+struct ui_session {
+	char key[64];
+	char desktop[64];
+	char name[96];
+	char exec[384];
+};
+
+struct ui_state {
+	char username[128];
+	char password[128];
+	char message[256];
+	unsigned msg_color;
+	bool msg_set;
+	bool authenticating;
+	bool success;
+	int focus;
+	double t0;
+	struct ui_session sessions[UI_MAX_SESSIONS];
+	int session_count;
+	int session_index;
+	bool session_menu;
+};
+
+static inline double ui_mono_sec(void) {
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return ts.tv_sec + ts.tv_nsec / 1e9;
+}
+
+static inline void ui_rgba(cairo_t *cr, unsigned hex, double a) {
+	cairo_set_source_rgba(cr, R_(hex), G_(hex), B_(hex), a);
+}
+
+static inline void ui_rounded_rect(cairo_t *cr, double x, double y, double w, double h, double r) {
+	double d = PI / 180.0;
+	cairo_new_sub_path(cr);
+	cairo_arc(cr, x + w - r, y + r, r, -90 * d, 0 * d);
+	cairo_arc(cr, x + w - r, y + h - r, r, 0 * d, 90 * d);
+	cairo_arc(cr, x + r, y + h - r, r, 90 * d, 180 * d);
+	cairo_arc(cr, x + r, y + r, r, 180 * d, 270 * d);
+	cairo_close_path(cr);
+}
+
+/* Explicit Pango font options override anything derived from the target
+ * surface, so every glyph renders without antialiasing. */
+static inline void ui_font_antialias_off(PangoLayout *l) {
+	cairo_font_options_t *opts = cairo_font_options_create();
+	cairo_font_options_set_antialias(opts, CAIRO_ANTIALIAS_NONE);
+	pango_cairo_context_set_font_options(pango_layout_get_context(l), opts);
+	cairo_font_options_destroy(opts);
+}
+
+static inline void ui_text(cairo_t *cr, const char *text, double size, int weight,
+		unsigned hex, double alpha, double x, double y, int align) {
+	if (!text || !*text) return;
+	PangoLayout *l = pango_cairo_create_layout(cr);
+	ui_font_antialias_off(l);
+	PangoFontDescription *fd = pango_font_description_new();
+	pango_font_description_set_family(fd, jt_font_family);
+	pango_font_description_set_absolute_size(fd, size * PANGO_SCALE);
+	pango_font_description_set_weight(fd, (PangoWeight)weight);
+	pango_layout_set_font_description(l, fd);
+	pango_layout_set_text(l, text, -1);
+	PangoRectangle logical;
+	pango_layout_get_pixel_extents(l, NULL, &logical);
+	double tx = x;
+	if (align == ALIGN_CENTER) tx -= logical.width / 2.0;
+	else if (align == ALIGN_RIGHT) tx -= logical.width;
+	cairo_move_to(cr, tx, y);
+	ui_rgba(cr, hex, alpha);
+	pango_cairo_show_layout(cr, l);
+	g_object_unref(l);
+	pango_font_description_free(fd);
+}
+
+static inline int accent_hex_nibble(char c) {
+	if (c >= '0' && c <= '9') return c - '0';
+	if (c >= 'a' && c <= 'f') return 10 + c - 'a';
+	if (c >= 'A' && c <= 'F') return 10 + c - 'A';
+	return -1;
+}
+static inline int accent_parse(const char *s, unsigned *out) {
+	if (!s) return 0;
+	if (s[0] == '#') s++;
+	if (strlen(s) != 6) return 0;
+	unsigned v = 0;
+	for (int i = 0; i < 6; i++) {
+		int n = accent_hex_nibble(s[i]);
+		if (n < 0) return 0;
+		v = (v << 4) | (unsigned)n;
+	}
+	*out = v; return 1;
+}
+static inline double accent_linear_channel(unsigned channel) {
+	double c = channel / 255.0;
+	return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4);
+}
+static inline double accent_luminance(unsigned rgb) {
+	return 0.2126 * accent_linear_channel((rgb >> 16) & 0xFF) +
+	       0.7152 * accent_linear_channel((rgb >> 8) & 0xFF) +
+	       0.0722 * accent_linear_channel(rgb & 0xFF);
+}
+static inline double accent_contrast(double a, double b) {
+	double hi = a > b ? a : b, lo = a > b ? b : a;
+	return (hi + 0.05) / (lo + 0.05);
+}
+static inline unsigned accent_ink(unsigned rgb) {
+	unsigned dark = 0x14100A, light = 0xFFF7EC;
+	double bg = accent_luminance(rgb);
+	return accent_contrast(bg, accent_luminance(dark)) >= accent_contrast(bg, accent_luminance(light)) ? dark : light;
+}
+static inline unsigned accent_mix(unsigned rgb, unsigned toward, double amount) {
+	if (amount < 0.0) amount = 0.0;
+	if (amount > 1.0) amount = 1.0;
+	unsigned out = 0;
+	for (int shift = 16; shift >= 0; shift -= 8) {
+		double a = (double)((rgb >> shift) & 0xFFu);
+		double b = (double)((toward >> shift) & 0xFFu);
+		unsigned c = (unsigned)lround(a + (b - a) * amount);
+		out = (out << 8) | (c & 0xFF);
+	}
+	return out;
+}
+/* One full hue wheel every eight seconds, rendered as a saturated RGB
+ * triple.  t is seconds since rainbow mode was switched on. */
+static inline unsigned rainbow_color(double t) {
+	double phase = fmod(t, 8.0);
+	if (phase < 0.0) phase += 8.0;
+	double h = phase * 0.75;
+	int i = (int)h;
+	double f = h - i, q = 1.0 - f;
+	double r = 0.0, g = 0.0, b = 0.0;
+	switch (i) {
+	case 0: r = 1.0; g = f;   b = 0.0; break;
+	case 1: r = q;   g = 1.0; b = 0.0; break;
+	case 2: r = 0.0; g = 1.0; b = f;   break;
+	case 3: r = 0.0; g = q;   b = 1.0; break;
+	case 4: r = f;   g = 0.0; b = 1.0; break;
+	default:r = 1.0; g = 0.0; b = q;   break;
+	}
+	return ((unsigned)lround(r * 255.0) << 16) |
+	       ((unsigned)lround(g * 255.0) << 8) |
+	       (unsigned)lround(b * 255.0);
+}
+
+/* Apply only the drawing colors; never replace the base accent. */
+static inline void accent_apply(unsigned rgb) {
+	accent_rgb = rgb;
+	accent_hi_rgb = accent_mix(rgb, 0xFFFFFF, 0.16);
+	accent_lo_rgb = accent_mix(rgb, 0x000000, 0.14);
+	on_accent_rgb = accent_ink(rgb);
+}
+static inline void accent_set(unsigned rgb) {
+	accent_base_rgb = rgb;
+	accent_apply(rgb);
+}
+static inline void rainbow_set(int on, double t) {
+	int was_on = rainbow_mode;
+	rainbow_mode = on ? 1 : 0;
+	if (rainbow_mode) {
+		if (!was_on) {
+			rainbow_start = t;
+			accent_apply(rainbow_color(0.0));
+		}
+	} else if (was_on) {
+		accent_apply(accent_base_rgb);
+	}
+}
+/* Called from each frame callback so both greeter and lock screens cycle.
+ * Returns true only when the visible colour actually changed. */
+static inline bool accent_tick(double t) {
+	if (!rainbow_mode)
+		return false;
+	unsigned rgb = rainbow_color(t - rainbow_start);
+	if (rgb == accent_rgb)
+		return false;
+	accent_apply(rgb);
+	return true;
+}
+#define ACCENT_CONF_PATH "/etc/jt/accent.conf"
+#define RAINBOW_CONF_PATH "/etc/jt/rainbow.conf"
+#define FONTS_CONF_PATH "/etc/jt/fonts.conf"
+
+/* Read the shared interface font. Accepts "font=", "font_family=" or a bare
+ * family name; the install default is already in jt_font_family. */
+static inline void fonts_load_default(void) {
+	FILE *f = fopen(FONTS_CONF_PATH, "r");
+	if (!f) return;
+	char line[256];
+	while (fgets(line, sizeof(line), f)) {
+		char *s = line;
+		while (*s == ' ' || *s == '\t') s++;
+		char *e = s + strlen(s);
+		while (e > s && (e[-1] == ' ' || e[-1] == '\t' ||
+		                 e[-1] == '\n' || e[-1] == '\r')) *--e = '\0';
+		if (!*s || *s == '#') continue;
+		char *eq = strchr(s, '=');
+		char *key = "";
+		char *value = s;
+		if (eq) {
+			*eq = '\0';
+			key = s;
+			value = eq + 1;
+			char *ke = key + strlen(key);
+			while (ke > key && (ke[-1] == ' ' || ke[-1] == '\t')) *--ke = '\0';
+			while (*value == ' ' || *value == '\t') value++;
+		}
+		if (!*value) continue;
+		if (!*key || !strcasecmp(key, "font") ||
+		    !strcasecmp(key, "font_family")) {
+			snprintf(jt_font_family, sizeof(jt_font_family), "%s", value);
+			break;
+		}
+	}
+	fclose(f);
+}
+
+static inline void accent_load_default(void) {
+	FILE *f = fopen(ACCENT_CONF_PATH, "r");
+	if (!f) return;
+	char buf[64];
+	if (fgets(buf, sizeof(buf), f)) {
+		char *s = buf;
+		while (*s == ' ' || *s == '\t' || *s == '\n' || *s == '\r') s++;
+		char *e = s + strlen(s);
+		while (e > s && (e[-1] == ' ' || e[-1] == '\t' || e[-1] == '\n' || e[-1] == '\r')) *--e = '\0';
+		unsigned rgb;
+		if (accent_parse(s, &rgb)) accent_set(rgb);
+	}
+	fclose(f);
+}
+
+static inline void accent_cli(int *argc, char **argv, int lock_mode) {
+	accent_load_default();
+	int config_rainbow = rainbow_load_default();
+	int cli_rainbow = 0;
+	for (int i = 1; i < *argc; i++) {
+		if (!strcmp(argv[i], "--rainbow") || !strcmp(argv[i], "rainbow")) {
+			cli_rainbow = 1;
+			for (int j = i; j + 1 < *argc; j++) argv[j] = argv[j+1];
+			(*argc)--; i--;
+			continue;
+		}
+		const char *val = NULL; int consume = 0;
+		if (!strcmp(argv[i], "--accent") && i + 1 < *argc) { val = argv[i+1]; consume = 2; }
+		else if (!strncmp(argv[i], "--accent=", 9)) { val = argv[i]+9; consume = 1; }
+		else if (argv[i][0] == '#') { val = argv[i]; consume = 1; }
+		if (!val) continue;
+		unsigned rgb;
+		if (accent_parse(val, &rgb)) {
+			rainbow_set(0, ui_mono_sec()); /* an explicit color takes over */
+			accent_set(rgb);
+			for (int j = i; j + consume < *argc; j++) argv[j] = argv[j+consume];
+			*argc -= consume; i--;
+		}
+	}
+	/* A JTLab-launched locker gets an accent argument for its base color, but
+	 * that automatic argument must not override the shared rainbow switch.
+	 * An explicit rainbow flag also wins regardless of argument order. */
+	if (cli_rainbow || (lock_mode && config_rainbow))
+		rainbow_set(1, ui_mono_sec());
+	/* Start polling from the state we just applied; otherwise the first poll
+	 * would see the config as "changed" and undo an explicit CLI accent. */
+	rainbow_conf_snapshot();
+}
+
+static inline void ui_init(struct ui_state *ui, const char *preset_user) {
+	memset(ui, 0, sizeof(*ui));
+	fonts_load_default();
+	ui->focus = (preset_user && preset_user[0]) ? FIELD_PASS : FIELD_USER;
+	if (preset_user) snprintf(ui->username, sizeof(ui->username), "%s", preset_user);
+	ui->t0 = ui_mono_sec();
+}
+
+static inline void paint_dust(cairo_t *cr, double t, double w, double h, bool active) {
+	const double DW = 540.0, DH = 640.0;
+	double sx = w / DW, sy = h / DH;
+	const double x_margin = 34.0, x_span = DW - 2.0 * x_margin;
+	const double y_span = 328.0, y_bottom = 332.0;
+	for (int i = 0; i < 26; i++) {
+		double seed = (double)(i + 1) * 12.9898;
+		double base_x = (x_margin + fmod(seed * 37.719, x_span)) * sx;
+		double speed = 5.0 + fmod(seed * 11.13, 13.0);
+		double ph = fmod((seed * 19.19 + t * speed * (active ? 1.55 : 1.0)) / y_span, 1.0);
+		if (ph < 0.0) ph += 1.0;
+		double y = (y_bottom - ph * y_span) * sy;
+		double x = base_x + sin(t * 0.33 + i * 1.7) * (5.0 + fmod(seed * 3.3, 7.0)) * sx;
+		double a = (0.035 + 0.075 * (0.5 + 0.5 * sin(t * 0.5 + i * 2.1))) * (active ? 1.55 : 1.0);
+		double rad = 0.7 + fmod(seed * 5.7, 1.25);
+		unsigned col = C_FG;
+		if (i % 7 == 2) col = C_ACCENT;
+		else if (i % 11 == 5) col = C_GREEN;
+		ui_rgba(cr, col, a);
+		cairo_arc(cr, x, y, rad, 0.0, 2.0 * PI);
+		cairo_fill(cr);
+	}
+}
+
+static inline void paint_ambient(cairo_t *cr, double t, double cx, double cy, bool active) {
+	double breath = 0.5 + 0.5 * sin(t * 0.55);
+	double glow = (active ? 0.080 : 0.042) * (0.72 + 0.28 * breath);
+	cairo_pattern_t *p = cairo_pattern_create_radial(cx, cy, 18.0, cx, cy, 232.0);
+	cairo_pattern_add_color_stop_rgba(p, 0.0, R_(C_ACCENT), G_(C_ACCENT), B_(C_ACCENT), glow);
+	cairo_pattern_add_color_stop_rgba(p, 0.55, R_(C_ACCENT), G_(C_ACCENT), B_(C_ACCENT), glow * 0.28);
+	cairo_pattern_add_color_stop_rgba(p, 1.0, R_(C_ACCENT), G_(C_ACCENT), B_(C_ACCENT), 0.0);
+	cairo_set_source(cr, p);
+	cairo_paint(cr);
+	cairo_pattern_destroy(p);
+}
+
+static inline void ui_draw(cairo_t *cr, struct ui_state *ui, int w, int h) {
+	double t = ui_mono_sec() - ui->t0;
+	ui_rgba(cr, C_BG, 1.0);
+	cairo_paint(cr);
+
+	double cx = w / 2.0, cy = h / 2.0 - 40.0;
+	paint_ambient(cr, t, cx, cy, ui->authenticating);
+	paint_dust(cr, t, w, h, ui->authenticating);
+
+	double card_w = 420.0, card_h = 320.0;
+	double card_x = (w - card_w) / 2.0, card_y = (h - card_h) / 2.0 - 10.0;
+	ui_rgba(cr, 0x0F1011, 0.92);
+	ui_rounded_rect(cr, card_x, card_y, card_w, card_h, 14.0);
+	cairo_fill(cr);
+	ui_rgba(cr, C_BORDER, 0.45);
+	cairo_set_line_width(cr, 1.0);
+	ui_rounded_rect(cr, card_x + 0.5, card_y + 0.5, card_w - 1.0, card_h - 1.0, 13.5);
+	cairo_stroke(cr);
+
+	const char *session_name = (ui->session_count > 0)
+		? ui->sessions[ui->session_index].name : "jtlabwc";
+	char subtitle[160];
+	snprintf(subtitle, sizeof(subtitle), "Sign in to start %s", session_name);
+	ui_text(cr, "Hi", 22.0, 700, C_FG, 0.96, cx, card_y + 34.0, ALIGN_CENTER);
+	ui_text(cr, subtitle, 11.5, 400, C_DIM, 0.9, cx, card_y + 64.0, ALIGN_CENTER);
+
+	double fx = card_x + 36.0, fw = card_w - 72.0, fh = 44.0;
+	if (ui->session_menu && ui->session_count > 0) {
+		ui_text(cr, "Select session", 12.0, 600, C_FG, 0.95, cx, card_y + 104.0, ALIGN_CENTER);
+		int visible = 6;
+		int first = ui->session_index >= visible ? ui->session_index - visible + 1 : 0;
+		int last = first + visible;
+		if (last > ui->session_count) last = ui->session_count;
+		for (int i = first; i < last; i++) {
+			double ry = card_y + 132.0 + (double)(i - first) * 24.0;
+			bool sel = (i == ui->session_index);
+			if (sel) {
+				ui_rgba(cr, C_ACCENT, 0.20);
+				ui_rounded_rect(cr, fx, ry - 4.0, fw, 22.0, 6.0);
+				cairo_fill(cr);
+			}
+			ui_text(cr, ui->sessions[i].name, 12.0, sel ? 600 : 400,
+				sel ? C_ACCENT_HI : C_FG, sel ? 1.0 : 0.85,
+				fx + 12.0, ry - 1.0, ALIGN_LEFT);
+		}
+		ui_text(cr, "Ctrl+Tab / Up/Down: choose   Enter: confirm   Esc: close",
+			9.0, 400, C_FAINT, 0.7, cx, card_y + 286.0, ALIGN_CENTER);
+	} else {
+		double uy = card_y + 104.0, py = card_y + 164.0;
+		for (int i = 0; i < 2; i++) {
+			double y = i == 0 ? uy : py;
+			bool focused = ui->focus == i;
+			ui_rgba(cr, 0x0A0A0C, 0.95);
+			ui_rounded_rect(cr, fx, y, fw, fh, 8.0);
+			cairo_fill(cr);
+			ui_rgba(cr, focused ? C_ACCENT : C_BORDER, focused ? 0.85 : 0.45);
+			cairo_set_line_width(cr, focused ? 1.4 : 1.0);
+			ui_rounded_rect(cr, fx + 0.5, y + 0.5, fw - 1.0, fh - 1.0, 7.5);
+			cairo_stroke(cr);
+			const char *label = i == 0 ? "Username" : "Password";
+			const char *val = i == 0 ? ui->username : ui->password;
+			char display[160] = {0};
+			if (i == 1) {
+				size_t n = strlen(val); if (n > 40) n = 40;
+				for (size_t k = 0; k < n; k++) display[k] = '*';
+				display[n] = '\0';
+			} else {
+				snprintf(display, sizeof(display), "%s", val);
+			}
+			if (display[0]) ui_text(cr, display, 13.0, 400, C_FG, 0.95, fx + 14.0, y + 13.0, ALIGN_LEFT);
+			else ui_text(cr, label, 12.0, 400, C_FAINT, 0.8, fx + 14.0, y + 14.0, ALIGN_LEFT);
+			if (focused) {
+				double caret_x = fx + 14.0 + (double)strlen(display) * (i==1?8.0:7.5);
+				double blink = 0.35 + 0.65 * (0.5 + 0.5 * sin(t * 5.0));
+				ui_rgba(cr, C_ACCENT, blink);
+				cairo_rectangle(cr, caret_x, y + 11.0, 1.5, 22.0);
+				cairo_fill(cr);
+			}
+		}
+
+		double bw = 160.0, bh = 42.0, bx = cx - bw / 2.0, by = card_y + 230.0;
+		ui_rgba(cr, ui->authenticating ? C_ACCENT_LO : C_ACCENT, 1.0);
+		ui_rounded_rect(cr, bx, by, bw, bh, 21.0);
+		cairo_fill(cr);
+		ui_text(cr, ui->authenticating ? "Signing in..." : "Sign in", 13.5, 600, C_ON_ACCENT, 1.0, cx, by + 12.0, ALIGN_CENTER);
+		if (ui->msg_set) ui_text(cr, ui->message, 11.0, 500, ui->msg_color, 0.95, cx, card_y + 286.0, ALIGN_CENTER);
+		if (ui->session_count > 0) {
+			char session_line[192];
+			snprintf(session_line, sizeof(session_line), "Session: %s   (Ctrl+Tab to change)", session_name);
+			ui_text(cr, session_line, 9.5, 500, C_ACCENT_HI, 0.85, cx, h - 46.0, ALIGN_CENTER);
+		}
+		ui_text(cr, "Enter: sign in   Tab: next field   Esc: clear", 9.5, 400, C_FAINT, 0.7,
+			cx, h - (ui->session_count > 0 ? 26.0 : 28.0), ALIGN_CENTER);
+	}
+}
+
+struct pam_conv_ctx { const char *password; };
+static inline int pam_conv_cb(int num_msg, const struct pam_message **msg,
+		struct pam_response **resp, void *appdata_ptr) {
+	struct pam_conv_ctx *ctx = appdata_ptr;
+	if (num_msg <= 0) return PAM_CONV_ERR;
+	struct pam_response *replies = calloc(num_msg, sizeof(struct pam_response));
+	if (!replies) return PAM_CONV_ERR;
+	for (int i = 0; i < num_msg; i++) {
+		if (msg[i]->msg_style == PAM_PROMPT_ECHO_OFF || msg[i]->msg_style == PAM_PROMPT_ECHO_ON)
+			replies[i].resp = strdup(ctx && ctx->password ? ctx->password : "");
+	}
+	*resp = replies; return PAM_SUCCESS;
+}
+
+/* Authenticate only (used by --lock to verify password). Does not open a login session. */
+static inline bool ui_pam_auth(const char *user, const char *pass, char *err, size_t errlen) {
+	struct pam_conv_ctx ctx = { .password = pass };
+	struct pam_conv conv = { .conv = pam_conv_cb, .appdata_ptr = &ctx };
+	pam_handle_t *pamh = NULL;
+	int r = pam_start("jtgreeter", user, &conv, &pamh);
+	if (r != PAM_SUCCESS) {
+		if (err && errlen) snprintf(err, errlen, "PAM start failed");
+		return false;
+	}
+	r = pam_authenticate(pamh, 0);
+	if (r == PAM_SUCCESS) r = pam_acct_mgmt(pamh, 0);
+	if (r == PAM_SUCCESS) {
+		pam_setcred(pamh, PAM_ESTABLISH_CRED);
+		pam_setcred(pamh, PAM_DELETE_CRED);
+		pam_end(pamh, r);
+		return true;
+	}
+	if (err && errlen) snprintf(err, errlen, "%s", pam_strerror(pamh, r));
+	pam_end(pamh, r);
+	return false;
+}
+
+/* Persistent conversation context for greeter login: pamh may be used after
+ * ui_pam_authenticate_user() returns (open session, getenvlist, close), so the
+ * conv pointer/appdata must remain valid for the lifetime of the handle. */
+static struct pam_conv_ctx g_pam_login_ctx;
+static char g_pam_login_password[128];
+static struct pam_conv g_pam_login_conv = { .conv = pam_conv_cb, .appdata_ptr = &g_pam_login_ctx };
+
+static inline void ui_pam_login_clear_password(void) {
+	memset(g_pam_login_password, 0, sizeof(g_pam_login_password));
+	g_pam_login_ctx.password = NULL;
+}
+
+/* Greeter login step 1: verify credentials while greeter UI/compositor is running.
+ * On success returns an open pam handle; call ui_pam_open_session() later (after
+ * greeter releases seat/DRM) then ui_pam_login_end() after session exits. */
+static inline bool ui_pam_authenticate_user(const char *user, const char *pass,
+		pam_handle_t **out_pamh, char *err, size_t errlen) {
+	*out_pamh = NULL;
+	snprintf(g_pam_login_password, sizeof(g_pam_login_password), "%s", pass ? pass : "");
+	g_pam_login_ctx.password = g_pam_login_password;
+	pam_handle_t *pamh = NULL;
+	int r = pam_start("jtgreeter", user, &g_pam_login_conv, &pamh);
+	if (r != PAM_SUCCESS) {
+		ui_pam_login_clear_password();
+		if (err && errlen) snprintf(err, errlen, "PAM start failed");
+		return false;
+	}
+	pam_set_item(pamh, PAM_TTY, "/dev/tty1");
+	r = pam_authenticate(pamh, 0);
+	if (r != PAM_SUCCESS) goto fail;
+	r = pam_acct_mgmt(pamh, 0);
+	if (r == PAM_NEW_AUTHTOK_REQD) {
+		/* The conversation callback only has the password the user just typed;
+		 * using it for the "new password" prompts would keep the expired one. */
+		if (err && errlen)
+			snprintf(err, errlen, "Password expired; contact an administrator");
+		pam_end(pamh, r);
+		ui_pam_login_clear_password();
+		return false;
+	}
+	if (r != PAM_SUCCESS) goto fail;
+	/* Password no longer needed after successful auth; keep conv struct valid. */
+	ui_pam_login_clear_password();
+	*out_pamh = pamh;
+	return true;
+fail:
+	if (err && errlen) snprintf(err, errlen, "%s", pam_strerror(pamh, r));
+	pam_end(pamh, r);
+	ui_pam_login_clear_password();
+	return false;
+}
+
+/* Greeter login step 2: establish creds and open PAM session (run after greeter
+ * compositor/seat is released, before launching the user session). */
+static inline bool ui_pam_open_session(pam_handle_t *pamh, char *err, size_t errlen) {
+	if (!pamh) return false;
+
+	/* Help pam_systemd/logind register a proper graphical user session on tty1. */
+	pam_putenv(pamh, "XDG_SEAT=seat0");
+	pam_putenv(pamh, "XDG_VTNR=1");
+	pam_putenv(pamh, "XDG_SESSION_TYPE=wayland");
+	pam_putenv(pamh, "XDG_SESSION_CLASS=user");
+
+	int r = pam_setcred(pamh, PAM_ESTABLISH_CRED);
+	if (r != PAM_SUCCESS) goto fail;
+	r = pam_open_session(pamh, 0);
+	if (r != PAM_SUCCESS) {
+		pam_setcred(pamh, PAM_DELETE_CRED);
+		goto fail;
+	}
+	return true;
+fail:
+	if (err && errlen) snprintf(err, errlen, "%s", pam_strerror(pamh, r));
+	pam_end(pamh, r);
+	ui_pam_login_clear_password();
+	return false;
+}
+
+static inline void ui_pam_login_end(pam_handle_t *pamh) {
+	if (!pamh) return;
+	pam_close_session(pamh, 0);
+	pam_setcred(pamh, PAM_DELETE_CRED);
+	pam_end(pamh, PAM_SUCCESS);
+	ui_pam_login_clear_password();
+}
+
 
 #include <dirent.h>
 #include <errno.h>
@@ -1218,4 +1809,623 @@ int main(int argc, char **argv) {
 	sigaction(SIGCHLD, &sa_chld, NULL);
 
 	return run_greeter_mode();
+}
+
+#include <strings.h>
+#include <sys/stat.h>
+
+char jt_font_family[128] = FONT_FAMILY_DEFAULT;
+
+unsigned accent_rgb = 0xE8A03C;
+unsigned accent_hi_rgb = 0xF2B25C;
+unsigned accent_lo_rgb = 0xCE8A2F;
+unsigned on_accent_rgb = 0x14100A;
+unsigned accent_base_rgb = 0xE8A03C;
+int rainbow_mode = 0;
+double rainbow_start = 0.0;
+
+time_t rainbow_conf_sec = (time_t)-1;
+long rainbow_conf_nsec = -1;
+off_t rainbow_conf_size = (off_t)-1;
+
+int
+rainbow_load_default(void)
+{
+	int on = 0;
+	FILE *f = fopen(RAINBOW_CONF_PATH, "r");
+	if (f) {
+		char buf[64];
+		if (fgets(buf, sizeof(buf), f)) {
+			char *nl = strpbrk(buf, "\r\n");
+			if (nl) *nl = '\0';
+			static const char prefix[] = "rainbow=";
+			if (!strncmp(buf, prefix, sizeof(prefix) - 1)) {
+				const char *value = buf + sizeof(prefix) - 1;
+				if (!strcmp(value, "on"))
+					on = 1;
+				else if (!strcmp(value, "off"))
+					on = 0;
+			}
+		}
+		fclose(f);
+	}
+	rainbow_set(on, ui_mono_sec());
+	return on;
+}
+
+void
+rainbow_conf_snapshot(void)
+{
+	struct stat st;
+	if (stat(RAINBOW_CONF_PATH, &st) == 0) {
+		rainbow_conf_sec = st.st_mtim.tv_sec;
+		rainbow_conf_nsec = st.st_mtim.tv_nsec;
+		rainbow_conf_size = st.st_size;
+	} else {
+		rainbow_conf_sec = (time_t)-1;
+		rainbow_conf_nsec = -1;
+		rainbow_conf_size = (off_t)-1;
+	}
+}
+
+int
+rainbow_poll_config(void)
+{
+	struct stat st;
+	if (stat(RAINBOW_CONF_PATH, &st) != 0) {
+		if (rainbow_conf_sec == (time_t)-1)
+			return 0;
+		rainbow_conf_snapshot();
+		rainbow_set(0, ui_mono_sec());
+		return 1;
+	}
+	if (rainbow_conf_sec == st.st_mtim.tv_sec &&
+	    rainbow_conf_nsec == st.st_mtim.tv_nsec &&
+	    rainbow_conf_size == st.st_size)
+		return 0;
+
+	rainbow_conf_snapshot();
+	rainbow_load_default();
+	return 1;
+}
+
+#include <wayland-client.h>
+#include "build/proto/ext-session-lock-v1-client-protocol.h"
+
+#include <xkbcommon/xkbcommon.h>
+#include <sys/mman.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <string.h>
+#include <unistd.h>
+
+#define LOCK_NBUFS 3
+
+int run_lock_mode(int argc, char **argv);
+
+struct lock_client;
+
+struct lock_seat {
+	struct wl_list link;
+	struct lock_client *client;
+	uint32_t name;
+	struct wl_seat *seat;
+	struct wl_keyboard *keyboard;
+};
+
+struct lock_buf {
+	struct wl_buffer *buffer;
+	void *data;
+	size_t size;
+	int width, height;
+	bool busy;
+};
+
+struct lock_surface {
+	struct wl_list link;
+	struct lock_client *client;
+	uint32_t output_name;
+	struct wl_output *output;
+	struct wl_surface *surface;
+	struct ext_session_lock_surface_v1 *lock_surface;
+	struct wl_callback *frame_cb;
+	int width, height;
+	bool configured;
+	bool needs_draw;
+	struct lock_buf bufs[LOCK_NBUFS];
+};
+
+struct lock_client {
+	struct wl_display *display;
+	struct wl_registry *registry;
+	struct wl_compositor *compositor;
+	struct wl_shm *shm;
+	uint32_t compositor_name;
+	uint32_t shm_name;
+	uint32_t lock_mgr_name;
+	struct ext_session_lock_manager_v1 *lock_mgr;
+	struct ext_session_lock_v1 *lock;
+	struct wl_list seats; /* lock_seat.link */
+	struct xkb_context *xkb_ctx;
+	struct xkb_keymap *xkb_keymap;
+	struct xkb_state *xkb_state;
+
+	struct ui_state ui;
+	bool running;
+	bool locked;
+	bool unlock_requested;
+	char user[128];
+	struct wl_list surfaces; /* lock_surface.link */
+};
+
+static int lock_create_shm_file(size_t size) {
+	int fd = memfd_create("jtgreeter-lock", MFD_CLOEXEC);
+	if (fd < 0) return -1;
+	if (ftruncate(fd, (off_t)size) < 0) { close(fd); return -1; }
+	return fd;
+}
+
+static void lock_buf_destroy(struct lock_buf *b) {
+	if (b->buffer) { wl_buffer_destroy(b->buffer); b->buffer = NULL; }
+	if (b->data && b->data != MAP_FAILED) { munmap(b->data, b->size); b->data = NULL; }
+	b->size = 0;
+	b->width = b->height = 0;
+	b->busy = false;
+}
+
+static void lock_buffer_release(void *data, struct wl_buffer *buffer) {
+	(void)buffer;
+	struct lock_buf *b = data;
+	b->busy = false;
+}
+static const struct wl_buffer_listener buffer_listener = { .release = lock_buffer_release };
+
+static int lock_buf_ensure(struct lock_surface *ls, struct lock_buf *b, int w, int h) {
+	int stride = w * 4;
+	size_t size = (size_t)stride * (size_t)h;
+	if (b->buffer && b->width == w && b->height == h && b->size == size)
+		return 0;
+	lock_buf_destroy(b);
+	int fd = lock_create_shm_file(size);
+	if (fd < 0) return -1;
+	b->data = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+	if (b->data == MAP_FAILED) { b->data = NULL; close(fd); return -1; }
+	struct wl_shm_pool *pool = wl_shm_create_pool(ls->client->shm, fd, (int)size);
+	b->buffer = wl_shm_pool_create_buffer(pool, 0, w, h, stride, WL_SHM_FORMAT_ARGB8888);
+	wl_shm_pool_destroy(pool);
+	close(fd);
+	if (!b->buffer) { munmap(b->data, size); b->data = NULL; return -1; }
+	b->size = size;
+	b->width = w;
+	b->height = h;
+	b->busy = false;
+	wl_buffer_add_listener(b->buffer, &buffer_listener, b);
+	return 0;
+}
+
+static struct lock_buf *lock_buf_acquire(struct lock_surface *ls) {
+	for (int i = 0; i < LOCK_NBUFS; i++) {
+		if (!ls->bufs[i].busy) {
+			if (lock_buf_ensure(ls, &ls->bufs[i], ls->width, ls->height) == 0)
+				return &ls->bufs[i];
+		}
+	}
+	return NULL;
+}
+
+static void lock_frame_done(void *data, struct wl_callback *cb, uint32_t time);
+static const struct wl_callback_listener frame_listener = { .done = lock_frame_done };
+
+static void lock_surface_draw(struct lock_surface *ls) {
+	if (!ls->configured || ls->width <= 0 || ls->height <= 0) return;
+	/* if a frame callback is pending, defer until compositor asks for next frame */
+	if (ls->frame_cb) { ls->needs_draw = true; return; }
+
+	struct lock_buf *b = lock_buf_acquire(ls);
+	if (!b) {
+		/* all buffers busy; try again after next dispatch/release */
+		ls->needs_draw = true;
+		return;
+	}
+
+	int stride = ls->width * 4;
+	cairo_surface_t *cs = cairo_image_surface_create_for_data(b->data, CAIRO_FORMAT_ARGB32,
+		ls->width, ls->height, stride);
+	cairo_t *cr = cairo_create(cs);
+	accent_tick(ui_mono_sec());
+	ui_draw(cr, &ls->client->ui, ls->width, ls->height);
+	cairo_destroy(cr);
+	cairo_surface_destroy(cs);
+
+	wl_surface_attach(ls->surface, b->buffer, 0, 0);
+	wl_surface_damage_buffer(ls->surface, 0, 0, ls->width, ls->height);
+
+	ls->frame_cb = wl_surface_frame(ls->surface);
+	wl_callback_add_listener(ls->frame_cb, &frame_listener, ls);
+
+	wl_surface_commit(ls->surface);
+	b->busy = true;
+	ls->needs_draw = false;
+}
+
+static void lock_frame_done(void *data, struct wl_callback *cb, uint32_t time) {
+	(void)time;
+	struct lock_surface *ls = data;
+	if (ls->frame_cb == cb) ls->frame_cb = NULL;
+	wl_callback_destroy(cb);
+	/* continuous animation: draw next frame */
+	lock_surface_draw(ls);
+}
+
+static void lock_surface_configure(void *data, struct ext_session_lock_surface_v1 *lock_surface,
+		uint32_t serial, uint32_t width, uint32_t height) {
+	struct lock_surface *ls = data;
+	ls->width = (int)width; ls->height = (int)height; ls->configured = true;
+	ext_session_lock_surface_v1_ack_configure(lock_surface, serial);
+	/* Buffers are recreated on demand when the size changes. */
+	ls->needs_draw = true;
+	lock_surface_draw(ls);
+}
+static const struct ext_session_lock_surface_v1_listener lock_surface_listener = {
+	.configure = lock_surface_configure,
+};
+
+static void lock_surface_destroy(struct lock_surface *ls) {
+	if (ls->frame_cb) wl_callback_destroy(ls->frame_cb);
+	if (ls->lock_surface) ext_session_lock_surface_v1_destroy(ls->lock_surface);
+	if (ls->surface) wl_surface_destroy(ls->surface);
+	if (ls->output) wl_output_destroy(ls->output);
+	for (int i = 0; i < LOCK_NBUFS; i++) lock_buf_destroy(&ls->bufs[i]);
+}
+
+static void lock_surface_create(struct lock_client *c, struct lock_surface *ls) {
+	if (!c->compositor || !c->lock || ls->surface) return;
+	ls->surface = wl_compositor_create_surface(c->compositor);
+	if (!ls->surface) return;
+	ls->lock_surface = ext_session_lock_v1_get_lock_surface(c->lock,
+		ls->surface, ls->output);
+	if (!ls->lock_surface) {
+		wl_surface_destroy(ls->surface);
+		ls->surface = NULL;
+		return;
+	}
+	ext_session_lock_surface_v1_add_listener(ls->lock_surface,
+		&lock_surface_listener, ls);
+}
+
+static void create_lock_surfaces(struct lock_client *c) {
+	struct lock_surface *ls;
+	wl_list_for_each(ls, &c->surfaces, link)
+		lock_surface_create(c, ls);
+}
+
+static void lock_seat_destroy(struct lock_seat *seat) {
+	if (seat->keyboard) wl_keyboard_destroy(seat->keyboard);
+	if (seat->seat) wl_seat_destroy(seat->seat);
+}
+
+static void lock_handle_locked(void *data, struct ext_session_lock_v1 *lock) {
+	(void)lock;
+	struct lock_client *c = data;
+	c->locked = true;
+}
+static void lock_handle_finished(void *data, struct ext_session_lock_v1 *lock) {
+	(void)lock;
+	struct lock_client *c = data;
+	if (!c->locked)
+		fprintf(stderr, "jtgreeter: session lock could not be acquired\n");
+	c->running = false;
+}
+static const struct ext_session_lock_v1_listener lock_listener = {
+	.locked = lock_handle_locked,
+	.finished = lock_handle_finished,
+};
+
+static void redraw_all(struct lock_client *c) {
+	struct lock_surface *ls;
+	wl_list_for_each(ls, &c->surfaces, link) lock_surface_draw(ls);
+}
+
+static void schedule_redraw_all(struct lock_client *c) {
+	struct lock_surface *ls;
+	wl_list_for_each(ls, &c->surfaces, link) {
+		ls->needs_draw = true;
+		if (!ls->frame_cb) lock_surface_draw(ls);
+	}
+}
+
+static void try_unlock(struct lock_client *c) {
+	if (c->ui.authenticating || c->ui.success) return;
+	if (!c->ui.password[0]) {
+		snprintf(c->ui.message, sizeof(c->ui.message), "Enter password");
+		c->ui.msg_color = C_RED; c->ui.msg_set = true;
+		schedule_redraw_all(c);
+		return;
+	}
+	c->ui.authenticating = true;
+	snprintf(c->ui.message, sizeof(c->ui.message), "Authenticating...");
+	c->ui.msg_color = C_DIM; c->ui.msg_set = true;
+	schedule_redraw_all(c); wl_display_flush(c->display);
+
+	char err[256] = {0};
+	bool ok = ui_pam_auth(c->user, c->ui.password, err, sizeof(err));
+	c->ui.authenticating = false;
+	memset(c->ui.password, 0, sizeof(c->ui.password));
+	if (ok) {
+		c->ui.success = true;
+		snprintf(c->ui.message, sizeof(c->ui.message), "Unlocked");
+		c->ui.msg_color = C_GREEN; c->ui.msg_set = true;
+		schedule_redraw_all(c);
+		wl_display_flush(c->display);
+		/* Unlocking must happen outside wl_display_dispatch(): this runs
+		 * from a keyboard callback and nested roundtrips can deadlock. */
+		c->unlock_requested = true;
+	} else {
+		snprintf(c->ui.message, sizeof(c->ui.message), "%s", err[0] ? err : "Authentication failed");
+		c->ui.msg_color = C_RED; c->ui.msg_set = true;
+		schedule_redraw_all(c);
+	}
+}
+
+static void handle_key(struct lock_client *c, xkb_keysym_t sym) {
+	if (c->ui.success) return;
+	if (sym == XKB_KEY_Escape) {
+		memset(c->ui.password, 0, sizeof(c->ui.password));
+		c->ui.msg_set = false;
+	} else if (sym == XKB_KEY_Tab) {
+		c->ui.focus = FIELD_PASS; /* user fixed in lock mode */
+	} else if (sym == XKB_KEY_Return || sym == XKB_KEY_KP_Enter) {
+		try_unlock(c);
+	} else if (sym == XKB_KEY_BackSpace) {
+		size_t n = strlen(c->ui.password);
+		/* Characters are inserted as UTF-8; don't leave a dangling lead byte. */
+		while (n > 0 && ((unsigned char)c->ui.password[n-1] & 0xC0) == 0x80) n--;
+		if (n > 0) n--;
+		c->ui.password[n] = '\0';
+	} else {
+		char ch[8];
+		int n = xkb_keysym_to_utf8(sym, ch, sizeof(ch));
+		if (n > 1) {
+			size_t cur = strlen(c->ui.password);
+			if (cur + (size_t)(n-1) < sizeof(c->ui.password)-1) {
+				memcpy(c->ui.password + cur, ch, (size_t)(n-1));
+				c->ui.password[cur + (size_t)(n-1)] = '\0';
+			}
+		}
+	}
+}
+
+static void kbd_keymap(void *data, struct wl_keyboard *kbd, uint32_t fmt, int32_t fd, uint32_t size) {
+	(void)kbd; struct lock_client *c = data;
+	if (fmt != WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1) { close(fd); return; }
+	char *map = mmap(NULL, size, PROT_READ, MAP_PRIVATE, fd, 0);
+	if (map == MAP_FAILED) { close(fd); return; }
+	struct xkb_keymap *km = xkb_keymap_new_from_string(c->xkb_ctx, map,
+		XKB_KEYMAP_FORMAT_TEXT_V1, XKB_KEYMAP_COMPILE_NO_FLAGS);
+	munmap(map, size); close(fd);
+	if (!km) return;
+	struct xkb_state *st = xkb_state_new(km);
+	if (c->xkb_keymap) xkb_keymap_unref(c->xkb_keymap);
+	if (c->xkb_state) xkb_state_unref(c->xkb_state);
+	c->xkb_keymap = km; c->xkb_state = st;
+}
+static void kbd_enter(void *d, struct wl_keyboard *k, uint32_t s, struct wl_surface *surf, struct wl_array *keys) {
+	(void)d;(void)k;(void)s;(void)surf;(void)keys;
+}
+static void kbd_leave(void *d, struct wl_keyboard *k, uint32_t s, struct wl_surface *surf) { (void)d;(void)k;(void)s;(void)surf; }
+static void kbd_key(void *data, struct wl_keyboard *kbd, uint32_t serial, uint32_t time, uint32_t key, uint32_t state) {
+	(void)kbd;(void)serial;(void)time; struct lock_client *c = data;
+	if (!c->xkb_state || state != WL_KEYBOARD_KEY_STATE_PRESSED) return;
+	xkb_keysym_t sym = xkb_state_key_get_one_sym(c->xkb_state, key + 8);
+	handle_key(c, sym);
+	schedule_redraw_all(c);
+}
+static void kbd_modifiers(void *data, struct wl_keyboard *kbd, uint32_t s,
+		uint32_t dep, uint32_t lat, uint32_t lock, uint32_t grp) {
+	(void)kbd;(void)s; struct lock_client *c = data;
+	if (c->xkb_state) xkb_state_update_mask(c->xkb_state, dep, lat, lock, 0, 0, grp);
+}
+static void kbd_repeat(void *d, struct wl_keyboard *k, int32_t r, int32_t del) { (void)d;(void)k;(void)r;(void)del; }
+static const struct wl_keyboard_listener kbd_listener = {
+	.keymap=kbd_keymap,.enter=kbd_enter,.leave=kbd_leave,.key=kbd_key,.modifiers=kbd_modifiers,.repeat_info=kbd_repeat
+};
+
+static void seat_caps(void *data, struct wl_seat *seat, uint32_t caps) {
+	struct lock_seat *ls = data;
+	struct lock_client *c = ls->client;
+	if ((caps & WL_SEAT_CAPABILITY_KEYBOARD) && !ls->keyboard) {
+		ls->keyboard = wl_seat_get_keyboard(seat);
+		if (ls->keyboard)
+			wl_keyboard_add_listener(ls->keyboard, &kbd_listener, c);
+	} else if (!(caps & WL_SEAT_CAPABILITY_KEYBOARD) && ls->keyboard) {
+		wl_keyboard_destroy(ls->keyboard);
+		ls->keyboard = NULL;
+	}
+}
+static void lock_seat_name(void *d, struct wl_seat *s, const char *n) { (void)d;(void)s;(void)n; }
+static const struct wl_seat_listener seat_listener = { .capabilities=seat_caps, .name=lock_seat_name };
+
+static void registry_global(void *data, struct wl_registry *reg, uint32_t name, const char *iface, uint32_t ver) {
+	struct lock_client *c = data;
+	if (strcmp(iface, wl_compositor_interface.name) == 0) {
+		if (c->compositor) return;
+		c->compositor = wl_registry_bind(reg, name, &wl_compositor_interface,
+			ver < 4 ? ver : 4);
+		c->compositor_name = name;
+	} else if (strcmp(iface, wl_shm_interface.name) == 0) {
+		if (c->shm) return;
+		c->shm = wl_registry_bind(reg, name, &wl_shm_interface, 1);
+		c->shm_name = name;
+	} else if (strcmp(iface, wl_seat_interface.name) == 0) {
+		struct lock_seat *seat = calloc(1, sizeof(*seat));
+		if (!seat) return;
+		seat->client = c;
+		seat->name = name;
+		seat->seat = wl_registry_bind(reg, name, &wl_seat_interface, ver < 5 ? ver : 5);
+		if (!seat->seat) { free(seat); return; }
+		wl_seat_add_listener(seat->seat, &seat_listener, seat);
+		wl_list_insert(&c->seats, &seat->link);
+	} else if (strcmp(iface, ext_session_lock_manager_v1_interface.name) == 0) {
+		if (c->lock_mgr) return;
+		c->lock_mgr = wl_registry_bind(reg, name,
+			&ext_session_lock_manager_v1_interface, 1);
+		c->lock_mgr_name = name;
+	} else if (strcmp(iface, wl_output_interface.name) == 0) {
+		struct wl_output *out = wl_registry_bind(reg, name, &wl_output_interface, ver < 2 ? ver : 2);
+		struct lock_surface *ls = calloc(1, sizeof(*ls));
+		if (!ls) { wl_output_destroy(out); return; }
+		ls->client = c; ls->output = out; ls->output_name = name;
+		wl_list_insert(&c->surfaces, &ls->link);
+		lock_surface_create(c, ls);
+	}
+}
+
+static void registry_remove(void *data, struct wl_registry *reg, uint32_t name) {
+	(void)reg;
+	struct lock_client *c = data;
+	struct lock_surface *ls, *ls_tmp;
+	wl_list_for_each_safe(ls, ls_tmp, &c->surfaces, link) {
+		if (ls->output_name != name) continue;
+		wl_list_remove(&ls->link);
+		lock_surface_destroy(ls);
+		free(ls);
+		return;
+	}
+	struct lock_seat *seat, *seat_tmp;
+	wl_list_for_each_safe(seat, seat_tmp, &c->seats, link) {
+		if (seat->name != name) continue;
+		wl_list_remove(&seat->link);
+		lock_seat_destroy(seat);
+		free(seat);
+		return;
+	}
+	if (c->compositor_name == name || c->shm_name == name ||
+	    c->lock_mgr_name == name)
+		c->running = false;
+}
+static const struct wl_registry_listener registry_listener = { .global=registry_global, .global_remove=registry_remove };
+
+static void lock_client_cleanup(struct lock_client *c) {
+	struct lock_surface *s, *tmp;
+	wl_list_for_each_safe(s, tmp, &c->surfaces, link) {
+		wl_list_remove(&s->link);
+		lock_surface_destroy(s);
+		free(s);
+	}
+	if (c->lock) {
+		/* The protocol requires unlock_and_destroy once the lock is active. */
+		if (c->locked) ext_session_lock_v1_unlock_and_destroy(c->lock);
+		else ext_session_lock_v1_destroy(c->lock);
+	}
+	struct lock_seat *seat, *seat_tmp;
+	wl_list_for_each_safe(seat, seat_tmp, &c->seats, link) {
+		wl_list_remove(&seat->link);
+		lock_seat_destroy(seat);
+		free(seat);
+	}
+	if (c->xkb_state) xkb_state_unref(c->xkb_state);
+	if (c->xkb_keymap) xkb_keymap_unref(c->xkb_keymap);
+	if (c->xkb_ctx) xkb_context_unref(c->xkb_ctx);
+	if (c->lock_mgr) ext_session_lock_manager_v1_destroy(c->lock_mgr);
+	if (c->shm) wl_shm_destroy(c->shm);
+	if (c->compositor) wl_compositor_destroy(c->compositor);
+	if (c->registry) wl_registry_destroy(c->registry);
+	if (c->display) wl_display_disconnect(c->display);
+	c->display = NULL;
+}
+
+int run_lock_mode(int argc, char **argv) {
+	(void)argc; (void)argv;
+	struct lock_client c = {0};
+	wl_list_init(&c.surfaces);
+	wl_list_init(&c.seats);
+	c.running = true;
+	c.xkb_ctx = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
+	struct passwd *pw = getpwuid(getuid());
+	snprintf(c.user, sizeof(c.user), "%s", pw ? pw->pw_name : "");
+	ui_init(&c.ui, c.user);
+	c.ui.focus = FIELD_PASS;
+
+	c.display = wl_display_connect(NULL);
+	if (!c.display) {
+		fprintf(stderr, "jtgreeter --lock: cannot connect to Wayland display\n");
+		lock_client_cleanup(&c);
+		return 1;
+	}
+	c.registry = wl_display_get_registry(c.display);
+	wl_registry_add_listener(c.registry, &registry_listener, &c);
+	wl_display_roundtrip(c.display);
+
+	if (!c.lock_mgr || !c.compositor || !c.shm) {
+		fprintf(stderr, "jtgreeter --lock: compositor lacks ext-session-lock-v1, shm, or compositor globals\n");
+		lock_client_cleanup(&c);
+		return 1;
+	}
+
+	c.lock = ext_session_lock_manager_v1_lock(c.lock_mgr);
+	ext_session_lock_v1_add_listener(c.lock, &lock_listener, &c);
+
+	create_lock_surfaces(&c);
+	wl_display_flush(c.display);
+
+	while (c.running && c.display) {
+		/* jtsettings/jtgreeterctl write the shared switch at runtime; pick up
+		 * changes here without needing a greeter control socket. */
+		rainbow_poll_config();
+		/* Only ask for a repaint when the quantized hue changed. */
+		if (rainbow_mode && accent_tick(ui_mono_sec()))
+			schedule_redraw_all(&c);
+		if (c.unlock_requested) {
+			c.unlock_requested = false;
+			wl_display_roundtrip(c.display);
+			if (c.lock) {
+				ext_session_lock_v1_unlock_and_destroy(c.lock);
+				c.lock = NULL;
+				c.locked = false;
+			}
+			wl_display_roundtrip(c.display);
+			break;
+		}
+
+		/* if we need to draw and no frame callback pending, try now (e.g. after buffer release) */
+		struct lock_surface *it;
+		wl_list_for_each(it, &c.surfaces, link) {
+			if (it->needs_draw && !it->frame_cb) lock_surface_draw(it);
+		}
+
+		if (wl_display_flush(c.display) < 0 && errno != EAGAIN) break;
+
+		int timeout = -1;
+		wl_list_for_each(it, &c.surfaces, link) {
+			if (it->configured && !it->frame_cb) { timeout = 0; break; }
+			if (it->needs_draw) { timeout = 16; break; }
+		}
+		/* animation: keep rendering; but if frame callbacks are in flight compositor will pace us.
+		 * if no surfaces configured yet, wait for events */
+		bool any_configured = false;
+		wl_list_for_each(it, &c.surfaces, link) if (it->configured) any_configured = true;
+		/* Wake often enough to notice a shared rainbow toggle even when all
+		 * frame callbacks are outstanding. */
+		if (rainbow_mode && timeout > RAINBOW_TICK_MS)
+			timeout = RAINBOW_TICK_MS;
+		if (any_configured && timeout < 0)
+			timeout = rainbow_mode ? RAINBOW_TICK_MS : 250; /* fallback */
+
+		struct pollfd pfd = { .fd = wl_display_get_fd(c.display), .events = POLLIN };
+		if (wl_display_flush(c.display) < 0 && errno == EAGAIN) pfd.events |= POLLOUT;
+		int ret = poll(&pfd, 1, timeout);
+		if (ret < 0) { if (errno == EINTR) continue; break; }
+		if (pfd.revents & (POLLERR | POLLHUP)) break;
+		if (pfd.revents & POLLOUT) wl_display_flush(c.display);
+		if (pfd.revents & POLLIN) {
+			if (wl_display_dispatch(c.display) < 0) break;
+		} else if (ret == 0) {
+			/* timeout: nudge animation if needed */
+			redraw_all(&c);
+		}
+	}
+
+	lock_client_cleanup(&c);
+	return 0;
 }

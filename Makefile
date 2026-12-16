@@ -20,7 +20,7 @@ CLIENT_PROTOS = \
 	$(PROTO_GEN_DIR)/ext-session-lock-v1-client-protocol.h \
 	$(PROTO_GEN_DIR)/ext-session-lock-v1-protocol.c
 
-SRCS = jtgreeter.c lock.c ui.c
+SRCS = jtgreeter.c
 
 all: jtgreeter jtgreeterctl
 
@@ -32,7 +32,7 @@ $(PROTO_GEN_DIR)/ext-session-lock-v1-protocol.c: $(WAYLAND_PROTOCOLS)/staging/ex
 	@mkdir -p $(PROTO_GEN_DIR)
 	$(WAYLAND_SCANNER) private-code $< $@
 
-jtgreeter: $(SRCS) ui.h wlroots.c $(CLIENT_PROTOS)
+jtgreeter: $(SRCS) wlroots.c $(CLIENT_PROTOS)
 	@mkdir -p build
 	$(CC) $(CFLAGS) -o $@ $(SRCS) \
 		$(PROTO_GEN_DIR)/ext-session-lock-v1-protocol.c \

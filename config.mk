@@ -8,7 +8,7 @@ CC ?= cc
 STRIP ?= strip
 
 # Feature toggles for wlroots amalgamation (read by amalgamate.py)
-# Greeter needs DRM + libinput + session; no X11/XWayland/Vulkan by default.
+# Greeter needs DRM + libinput + session; no X11/Vulkan by default.
 
 CFLAGS ?= -O2 -g -std=c11 -Wall -Wextra
 CFLAGS += -DWLR_USE_UNSTABLE
