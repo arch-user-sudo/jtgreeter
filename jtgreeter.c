@@ -633,6 +633,12 @@ struct g_output {
 	struct wl_listener frame;
 	struct wl_listener destroy;
 	struct wl_listener request_state;
+	/* Reused between frames: allocating a full-screen buffer and texture on
+	 * every frame churns tens of MB and fragments the heap. */
+	unsigned char *pixels;
+	size_t pixels_size;
+	struct wlr_texture *texture;
+	int texture_w, texture_h;
 };
 
 struct g_keyboard {
@@ -1035,10 +1041,14 @@ static void output_frame(struct wl_listener *listener, void *data) {
 
 	int stride = w * 4;
 	size_t sz = (size_t)stride * (size_t)h;
-	unsigned char *pixels = calloc(1, sz);
-	if (!pixels) return;
+	if (out->pixels_size != sz) {
+		unsigned char *pixels = realloc(out->pixels, sz);
+		if (!pixels) return;
+		out->pixels = pixels;
+		out->pixels_size = sz;
+	}
 
-	cairo_surface_t *cs = cairo_image_surface_create_for_data(pixels,
+	cairo_surface_t *cs = cairo_image_surface_create_for_data(out->pixels,
 		CAIRO_FORMAT_ARGB32, w, h, stride);
 	cairo_t *cr = cairo_create(cs);
 	ui_draw(cr, &srv->ui, w, h);
@@ -1046,21 +1056,39 @@ static void output_frame(struct wl_listener *listener, void *data) {
 	cairo_surface_flush(cs);
 	cairo_surface_destroy(cs);
 
-	struct wlr_texture *tex = wlr_texture_from_pixels(srv->renderer,
-		DRM_FORMAT_ARGB8888, (uint32_t)stride, (uint32_t)w, (uint32_t)h, pixels);
+	/* Upload into the existing texture instead of creating a new one. */
+	if (!out->texture || out->texture_w != w || out->texture_h != h) {
+		if (out->texture) wlr_texture_destroy(out->texture);
+		out->texture = wlr_texture_from_pixels(srv->renderer,
+			DRM_FORMAT_ARGB8888, (uint32_t)stride, (uint32_t)w, (uint32_t)h, out->pixels);
+		out->texture_w = w;
+		out->texture_h = h;
+	} else {
+		struct wlr_readonly_data_buffer *buf = readonly_data_buffer_create(
+			DRM_FORMAT_ARGB8888, (size_t)stride, (uint32_t)w, (uint32_t)h, out->pixels);
+		if (buf) {
+			pixman_region32_t damage;
+			pixman_region32_init_rect(&damage, 0, 0, (unsigned)w, (unsigned)h);
+			if (!wlr_texture_update_from_buffer(out->texture, &buf->base, &damage)) {
+				wlr_texture_destroy(out->texture);
+				out->texture = wlr_texture_from_pixels(srv->renderer,
+					DRM_FORMAT_ARGB8888, (uint32_t)stride, (uint32_t)w, (uint32_t)h,
+					out->pixels);
+			}
+			pixman_region32_fini(&damage);
+			(void)readonly_data_buffer_drop(buf);
+		}
+	}
+	if (!out->texture) return;
 
 	struct wlr_output_state state;
 	wlr_output_state_init(&state);
 	if (!wlr_output_configure_primary_swapchain(out->wlr_output, &state, &out->wlr_output->swapchain)) {
-		free(pixels);
-		if (tex) wlr_texture_destroy(tex);
 		wlr_output_state_finish(&state);
 		return;
 	}
 	struct wlr_buffer *buffer = wlr_swapchain_acquire(out->wlr_output->swapchain);
 	if (!buffer) {
-		free(pixels);
-		if (tex) wlr_texture_destroy(tex);
 		wlr_output_state_finish(&state);
 		return;
 	}
@@ -1072,19 +1100,15 @@ static void output_frame(struct wl_listener *listener, void *data) {
 		bg.box = (struct wlr_box){0, 0, w, h};
 		bg.color = (struct wlr_render_color){R_(C_BG), G_(C_BG), B_(C_BG), 1.0f};
 		wlr_render_pass_add_rect(pass, &bg);
-		if (tex) {
-			struct wlr_render_texture_options to = {0};
-			to.texture = tex;
-			to.dst_box = (struct wlr_box){0, 0, w, h};
-			wlr_render_pass_add_texture(pass, &to);
-		}
+		struct wlr_render_texture_options to = {0};
+		to.texture = out->texture;
+		to.dst_box = (struct wlr_box){0, 0, w, h};
+		wlr_render_pass_add_texture(pass, &to);
 		rendered = wlr_render_pass_submit(pass);
 	}
 	if (!rendered) {
 		wlr_buffer_unlock(buffer);
 		wlr_output_state_finish(&state);
-		free(pixels);
-		if (tex) wlr_texture_destroy(tex);
 		return;
 	}
 
@@ -1092,9 +1116,6 @@ static void output_frame(struct wl_listener *listener, void *data) {
 	wlr_buffer_unlock(buffer);
 	wlr_output_commit_state(out->wlr_output, &state);
 	wlr_output_state_finish(&state);
-
-	if (tex) wlr_texture_destroy(tex);
-	free(pixels);
 }
 
 /* Wake outputs once so a config change (on or off) paints the current accent.
@@ -1149,6 +1170,8 @@ static void output_destroy(struct wl_listener *listener, void *data) {
 	wl_list_remove(&out->request_state.link);
 	wl_list_remove(&out->destroy.link);
 	wl_list_remove(&out->link);
+	if (out->texture) wlr_texture_destroy(out->texture);
+	free(out->pixels);
 	free(out);
 }
 
@@ -1381,24 +1404,54 @@ static void clear_tty1_console(void) {
 	close(fd);
 }
 
+/* Check PATH for an executable without forking a shell first. */
+static bool have_cmd(const char *name) {
+	const char *path = getenv("PATH");
+	if (!path) path = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
+	char buf[PATH_MAX];
+	const char *p = path;
+	while (*p) {
+		const char *end = strchr(p, ':');
+		size_t len = end ? (size_t)(end - p) : strlen(p);
+		if (len > 0 && len + strlen(name) + 2 < sizeof(buf)) {
+			snprintf(buf, sizeof(buf), "%.*s/%s", (int)len, p, name);
+			if (access(buf, X_OK) == 0) return true;
+		}
+		if (!end) break;
+		p = end + 1;
+	}
+	return false;
+}
+
 static void stop_tty1_getty_runtime(void) {
 	/* Best-effort runtime stop/cleanup for tty1 handoff (OpenRC and systemd).
 	 * Avoid killing all tty1 processes here: this can run inside the greeter
-	 * during session handoff and terminate jtgreeter itself. */
-	const char *cmds[] = {
-		"rc-service agetty.tty1 --ifstarted stop >/dev/null 2>&1",
-		"rc-service getty.tty1 --ifstarted stop >/dev/null 2>&1",
-		"rc-service agetty-autologin.tty1 --ifstarted stop >/dev/null 2>&1",
-		"rc-service fgetty.tty1 --ifstarted stop >/dev/null 2>&1",
-		"systemctl stop getty@tty1.service autovt@tty1.service >/dev/null 2>&1",
+	 * during session handoff and terminate jtgreeter itself. Only invoke
+	 * tools that actually exist, so a minimal system doesn't fork a shell
+	 * per missing command on every login. */
+	if (have_cmd("rc-service")) {
+		const char *cmds[] = {
+			"rc-service agetty.tty1 --ifstarted stop >/dev/null 2>&1",
+			"rc-service getty.tty1 --ifstarted stop >/dev/null 2>&1",
+			"rc-service agetty-autologin.tty1 --ifstarted stop >/dev/null 2>&1",
+			"rc-service fgetty.tty1 --ifstarted stop >/dev/null 2>&1",
+			NULL
+		};
+		for (int i = 0; cmds[i]; i++) (void)system(cmds[i]);
+	}
+	if (have_cmd("systemctl"))
+		(void)system("systemctl stop getty@tty1.service autovt@tty1.service >/dev/null 2>&1");
+	if (have_cmd("pkill")) {
 		/* Best-effort: stop common tty1 login/getty programs without killing everything on the tty. */
-		"pkill -x agetty >/dev/null 2>&1",
-		"pkill -x getty >/dev/null 2>&1",
-		"pkill -x fgetty >/dev/null 2>&1",
-		"pkill -x login >/dev/null 2>&1",
-		NULL
-	};
-	for (int i = 0; cmds[i]; i++) (void)system(cmds[i]);
+		const char *cmds[] = {
+			"pkill -x agetty >/dev/null 2>&1",
+			"pkill -x getty >/dev/null 2>&1",
+			"pkill -x fgetty >/dev/null 2>&1",
+			"pkill -x login >/dev/null 2>&1",
+			NULL
+		};
+		for (int i = 0; cmds[i]; i++) (void)system(cmds[i]);
+	}
 
 	clear_tty1_console();
 }
@@ -1704,7 +1757,7 @@ static int run_greeter_once(void) {
 	return 0;
 }
 
-static int run_greeter_mode(void) {
+static int run_greeter_mode(char **argv) {
 	wlr_log_init(WLR_INFO, NULL);
 	/* Behave like a display manager: after a user session exits, show greeter again. */
 	for (;;) {
@@ -1712,7 +1765,13 @@ static int run_greeter_mode(void) {
 		int rc = run_greeter_once();
 		if (g_terminate) return 0;
 		if (rc != 0) return rc;
-		/* Small delay to avoid tight respawn loops if backend/session fails immediately. */
+		/* Re-exec instead of looping in place: a fresh process reclaims the
+		 * renderer, font and driver caches accumulated over the session. */
+		execv("/proc/self/exe", argv);
+		if (argv[0] && strchr(argv[0], '/'))
+			execv(argv[0], argv);
+		perror("jtgreeter: re-exec");
+		/* Only reached if re-exec failed; avoid a tight respawn loop. */
 		sleep(1);
 	}
 }
@@ -1771,6 +1830,14 @@ static void preload_jt_binaries(void) {
 }
 
 int main(int argc, char **argv) {
+	/* accent_cli() removes handled options from argv in place; keep the
+	 * original argument vector for the post-session re-exec. */
+	char **reexec_argv = argv;
+	char **argv_copy = calloc((size_t)argc + 1, sizeof(char *));
+	if (argv_copy) {
+		memcpy(argv_copy, argv, ((size_t)argc + 1) * sizeof(char *));
+		reexec_argv = argv_copy;
+	}
 	bool lock_mode = false;
 	for (int i = 1; i < argc; i++) {
 		if (!strcmp(argv[i], "--lock")) lock_mode = true;
@@ -1808,7 +1875,7 @@ int main(int argc, char **argv) {
 	sa_chld.sa_flags = SA_NOCLDSTOP | SA_RESTART;
 	sigaction(SIGCHLD, &sa_chld, NULL);
 
-	return run_greeter_mode();
+	return run_greeter_mode(reexec_argv);
 }
 
 #include <strings.h>
@@ -1900,7 +1967,7 @@ rainbow_poll_config(void)
 #include <string.h>
 #include <unistd.h>
 
-#define LOCK_NBUFS 3
+#define LOCK_NBUFS 2
 
 int run_lock_mode(int argc, char **argv);
 
@@ -2054,8 +2121,9 @@ static void lock_frame_done(void *data, struct wl_callback *cb, uint32_t time) {
 	struct lock_surface *ls = data;
 	if (ls->frame_cb == cb) ls->frame_cb = NULL;
 	wl_callback_destroy(cb);
-	/* continuous animation: draw next frame */
-	lock_surface_draw(ls);
+	/* Only repaint when something changed; the main loop drives the slow
+	 * idle animation instead of chaining frames at refresh rate. */
+	if (ls->needs_draw) lock_surface_draw(ls);
 }
 
 static void lock_surface_configure(void *data, struct ext_session_lock_surface_v1 *lock_surface,
@@ -2398,19 +2466,18 @@ int run_lock_mode(int argc, char **argv) {
 
 		int timeout = -1;
 		wl_list_for_each(it, &c.surfaces, link) {
-			if (it->configured && !it->frame_cb) { timeout = 0; break; }
 			if (it->needs_draw) { timeout = 16; break; }
 		}
-		/* animation: keep rendering; but if frame callbacks are in flight compositor will pace us.
-		 * if no surfaces configured yet, wait for events */
+		/* Animation: if no surface needs an immediate repaint, tick slowly
+		 * (rainbow is polled separately above). */
 		bool any_configured = false;
 		wl_list_for_each(it, &c.surfaces, link) if (it->configured) any_configured = true;
 		/* Wake often enough to notice a shared rainbow toggle even when all
 		 * frame callbacks are outstanding. */
-		if (rainbow_mode && timeout > RAINBOW_TICK_MS)
+		if (rainbow_mode && (timeout < 0 || timeout > RAINBOW_TICK_MS))
 			timeout = RAINBOW_TICK_MS;
 		if (any_configured && timeout < 0)
-			timeout = rainbow_mode ? RAINBOW_TICK_MS : 250; /* fallback */
+			timeout = 250; /* slow idle tick for the caret blink / dust */
 
 		struct pollfd pfd = { .fd = wl_display_get_fd(c.display), .events = POLLIN };
 		if (wl_display_flush(c.display) < 0 && errno == EAGAIN) pfd.events |= POLLOUT;
