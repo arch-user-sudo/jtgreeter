@@ -120,10 +120,34 @@ static inline void ui_rounded_rect(cairo_t *cr, double x, double y, double w, do
 /* Explicit Pango font options override anything derived from the target
  * surface, so every glyph renders without antialiasing. */
 static inline void ui_font_antialias_off(PangoLayout *l) {
-	cairo_font_options_t *opts = cairo_font_options_create();
-	cairo_font_options_set_antialias(opts, CAIRO_ANTIALIAS_NONE);
+	static cairo_font_options_t *opts;
+	if (!opts) {
+		opts = cairo_font_options_create();
+		cairo_font_options_set_antialias(opts, CAIRO_ANTIALIAS_NONE);
+	}
 	pango_cairo_context_set_font_options(pango_layout_get_context(l), opts);
-	cairo_font_options_destroy(opts);
+}
+
+#define UI_FONT_CACHE 64
+struct ui_font_ent { int key; PangoFontDescription *fd; };
+static struct ui_font_ent ui_fonts[UI_FONT_CACHE];
+static int ui_font_count;
+
+static inline PangoFontDescription *ui_font_get(double size, int weight) {
+	int key = (int)lround(size * 10.0) * 10000 + weight;
+	for (int i = 0; i < ui_font_count; i++)
+		if (ui_fonts[i].key == key)
+			return ui_fonts[i].fd;
+	PangoFontDescription *fd = pango_font_description_new();
+	pango_font_description_set_family(fd, jt_font_family);
+	pango_font_description_set_absolute_size(fd, size * PANGO_SCALE);
+	pango_font_description_set_weight(fd, (PangoWeight)weight);
+	if (ui_font_count < UI_FONT_CACHE) {
+		ui_fonts[ui_font_count].key = key;
+		ui_fonts[ui_font_count].fd = fd;
+		ui_font_count++;
+	}
+	return fd;
 }
 
 static inline void ui_text(cairo_t *cr, const char *text, double size, int weight,
@@ -131,11 +155,7 @@ static inline void ui_text(cairo_t *cr, const char *text, double size, int weigh
 	if (!text || !*text) return;
 	PangoLayout *l = pango_cairo_create_layout(cr);
 	ui_font_antialias_off(l);
-	PangoFontDescription *fd = pango_font_description_new();
-	pango_font_description_set_family(fd, jt_font_family);
-	pango_font_description_set_absolute_size(fd, size * PANGO_SCALE);
-	pango_font_description_set_weight(fd, (PangoWeight)weight);
-	pango_layout_set_font_description(l, fd);
+	pango_layout_set_font_description(l, ui_font_get(size, weight));
 	pango_layout_set_text(l, text, -1);
 	PangoRectangle logical;
 	pango_layout_get_pixel_extents(l, NULL, &logical);
@@ -146,7 +166,6 @@ static inline void ui_text(cairo_t *cr, const char *text, double size, int weigh
 	ui_rgba(cr, hex, alpha);
 	pango_cairo_show_layout(cr, l);
 	g_object_unref(l);
-	pango_font_description_free(fd);
 }
 
 static inline int accent_hex_nibble(char c) {
