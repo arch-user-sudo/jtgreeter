@@ -391,16 +391,44 @@ static inline void paint_dust(cairo_t *cr, double t, double w, double h, bool ac
 	}
 }
 
+#define AMBIENT_RADIUS 232.0
+#define AMBIENT_INNER_RADIUS 18.0
+
+/* The glow's alpha profile is fixed; only its overall opacity changes with
+ * time. Rasterizing the radial gradient once and reusing it as an A8 mask
+ * avoids re-evaluating the gradient for every pixel on every frame. */
+static cairo_surface_t *ambient_mask_get(void) {
+	static cairo_surface_t *mask;
+	if (mask) return mask;
+	int d = (int)(AMBIENT_RADIUS * 2.0);
+	mask = cairo_image_surface_create(CAIRO_FORMAT_A8, d, d);
+	if (cairo_surface_status(mask) != CAIRO_STATUS_SUCCESS) {
+		cairo_surface_destroy(mask);
+		mask = NULL;
+		return NULL;
+	}
+	cairo_t *m = cairo_create(mask);
+	cairo_pattern_t *p = cairo_pattern_create_radial(d / 2.0, d / 2.0,
+		AMBIENT_INNER_RADIUS, d / 2.0, d / 2.0, AMBIENT_RADIUS);
+	cairo_pattern_add_color_stop_rgba(p, 0.0, 0, 0, 0, 1.0);
+	cairo_pattern_add_color_stop_rgba(p, 0.55, 0, 0, 0, 0.28);
+	cairo_pattern_add_color_stop_rgba(p, 1.0, 0, 0, 0, 0.0);
+	cairo_set_source(m, p);
+	cairo_paint(m);
+	cairo_pattern_destroy(p);
+	cairo_destroy(m);
+	return mask;
+}
+
 static inline void paint_ambient(cairo_t *cr, double t, double cx, double cy, bool active) {
 	double breath = 0.5 + 0.5 * sin(t * 0.55);
 	double glow = (active ? 0.080 : 0.042) * (0.72 + 0.28 * breath);
-	cairo_pattern_t *p = cairo_pattern_create_radial(cx, cy, 18.0, cx, cy, 232.0);
-	cairo_pattern_add_color_stop_rgba(p, 0.0, R_(C_ACCENT), G_(C_ACCENT), B_(C_ACCENT), glow);
-	cairo_pattern_add_color_stop_rgba(p, 0.55, R_(C_ACCENT), G_(C_ACCENT), B_(C_ACCENT), glow * 0.28);
-	cairo_pattern_add_color_stop_rgba(p, 1.0, R_(C_ACCENT), G_(C_ACCENT), B_(C_ACCENT), 0.0);
-	cairo_set_source(cr, p);
-	cairo_paint(cr);
-	cairo_pattern_destroy(p);
+	cairo_surface_t *mask = ambient_mask_get();
+	if (!mask) return;
+	cairo_save(cr);
+	cairo_set_source_rgba(cr, R_(C_ACCENT), G_(C_ACCENT), B_(C_ACCENT), glow);
+	cairo_mask_surface(cr, mask, cx - AMBIENT_RADIUS, cy - AMBIENT_RADIUS);
+	cairo_restore(cr);
 }
 
 static inline void ui_draw(cairo_t *cr, struct ui_state *ui, int w, int h) {
