@@ -97,6 +97,8 @@ install: jtgreeter jtgreeterctl
 			sed 's|@BINDIR@|$(BINDIR)|g' jtgreeter.service > "$$unittmp"; \
 			install -Dm644 "$$unittmp" $(DESTDIR)$(SYSTEMD_SYSTEM_UNITDIR)/jtgreeter.service; \
 			echo "installed systemd service to $(DESTDIR)$(SYSTEMD_SYSTEM_UNITDIR)/jtgreeter.service"; \
+			install -Dm644 seatd-jtgreeter.conf $(DESTDIR)$(SYSTEMD_SYSTEM_UNITDIR)/seatd.service.d/jtgreeter.conf; \
+			echo "installed seatd drop-in to $(DESTDIR)$(SYSTEMD_SYSTEM_UNITDIR)/seatd.service.d/jtgreeter.conf (writable /run for seatd's socket on systemd >= 263)"; \
 			;; \
 		openrc) \
 			inittmp=$$(mktemp $${TMPDIR:-/tmp}/jtgreeter.initd.XXXXXX) || exit 1; \
@@ -163,6 +165,8 @@ uninstall:
 	rm -f $(DESTDIR)$(BINDIR)/jtgreeterctl
 	rm -f $(DESTDIR)$(SYSCONFDIR)/pam.d/jtgreeter
 	rm -f $(DESTDIR)$(SYSTEMD_SYSTEM_UNITDIR)/jtgreeter.service
+	rm -f $(DESTDIR)$(SYSTEMD_SYSTEM_UNITDIR)/seatd.service.d/jtgreeter.conf
+	rmdir $(DESTDIR)$(SYSTEMD_SYSTEM_UNITDIR)/seatd.service.d 2>/dev/null || true
 	rm -f $(DESTDIR)$(OPENRC_INITDIR)/jtgreeter
 	rm -f $(DESTDIR)/etc/jt/accent.conf
 	rm -f $(DESTDIR)/etc/jt/rainbow.conf

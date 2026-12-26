@@ -73,3 +73,20 @@ sudo systemctl enable --now jtgreeter.service
 `jtgreeter` manages PAM/logind sessions itself, so the service must not set
 `PAMName`/utmp (the shipped unit already avoids this). Reboot is not required,
 but make sure your old display manager is disabled before enabling `jtgreeter`.
+
+On systemd the greeter gets its seat (DRM/input) from `seatd` via libseat —
+it has no logind session of its own, so the logind backend cannot work. The
+unit therefore wants `seatd.service`, and the installer also puts a drop-in
+at `seatd.service.d/jtgreeter.conf` (`ReadWritePaths=/run`). That drop-in is
+required on systemd ≥ 263: `/run` became read-only under
+`ProtectSystem=strict` (which seatd's shipped unit uses), so seatd failed
+with `Could not bind socket: Read-only file system`, `/run/seatd.sock` was
+never created, and `jtgreeter` crash-looped with "failed to create backend".
+If you installed before this drop-in existed, apply it manually:
+
+```sh
+sudo install -Dm644 seatd-jtgreeter.conf /usr/lib/systemd/system/seatd.service.d/jtgreeter.conf
+sudo systemctl daemon-reload
+sudo systemctl reset-failed seatd.service jtgreeter.service
+sudo systemctl restart seatd.service jtgreeter.service
+```
